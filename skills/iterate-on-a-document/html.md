@@ -48,6 +48,12 @@ an input, a textarea's text, `selected` on an option. Each also prints an announ
 server's stdout. Read the answers from stdout, the HTML file, or `git diff`. Set starting values as in HTML. The
 form needs no `action` and no submit button.
 
+When the user should edit a group of elements as one piece, such as one person's part of a
+page, wrap the group in a `<section>` and give the section padding and a border:
+`section section { border: 1px solid; border-radius: 8px; padding: 16px 20px; }`. A click on
+an element picks the innermost scope, so a section with no padding of its own is hard to pick.
+Its padding is empty space that belongs only to the section (Jess, 2026-11-25).
+
 ## Find directives
 
 Run `grep -n '<!-- *@AI:' <file>`. A page that talks about directives holds the bare `@AI:` in
