@@ -13,7 +13,7 @@ import { fingerprint } from './domain/bases.mjs';
 import { markdownsOf, committedMarkdowns } from './domain/markdown-edits.mjs';
 import { announcementOf, fieldAnnouncementOf } from './domain/announcements.mjs';
 import { injectClient, tabStateOf } from './domain/served-page.mjs';
-import { readRevision, revise, answerOf, reviseThread, landed } from './domain/revision.mjs';
+import { readRevision, revise, answerOf, reviseThread, landed, CONTENT } from './domain/revision.mjs';
 import { seenOf, noticesOf, explained, ack, absorb, directed } from './domain/notices.mjs';
 import { KINDS, WHERE, readScope, reviseByAgent } from './domain/agent-change.mjs';
 import { catchUp } from './domain/catch-up.mjs';
@@ -125,7 +125,7 @@ function boxSessions() {
   };
 }
 
-// What you have seen of each page, in memory: each scope's content as you last saw it
+// What you have seen of each page, in memory: each unit's content as you last saw it
 // (domain/notices.mjs). The first read of a page takes it as seen, whole; your own changes
 // through the tab and your acks add to it. A restart forgets. Call these in the file's turn.
 // notices(file, document): the notices on the page now, the page taken as seen if it's the first.
@@ -197,7 +197,7 @@ function recentTexts() {
 // watching the file. Every notice carries the file's version after the change, its fingerprint,
 // so a tab that already holds that version, the one whose save it was, ignores it.
 //   event: change
-//   data: {"version": "<fingerprint>", "cause": "directive"|"markdown"|"resolve"|"field"|"reply"|"agent"|"format"|"disk"|"connect", "id"?: "<id>"}
+//   data: {"version": "<fingerprint>", "cause": "directive"|"markdown"|"html"|"resolve"|"field"|"reply"|"agent"|"format"|"disk"|"connect", "id"?: "<id>"}
 // "agent" is the agent's change through change.mjs, with the ID of the scope it named.
 // "connect" is the first event on each stream: the version now, for a tab that loaded an
 // older one or reconnects after a restart. An ack changes no file; it goes out as
@@ -306,7 +306,7 @@ async function route(req, res, config) {
 // GET: format on disk (which assigns element IDs), then serve a copy with the threads lifted
 // out into JSON: each element's directive, its open turn, and the settled turns of each thread
 // that has a reply. Also the base of every element so the tab can send it back with a change,
-// the markdown of every scope for the box to edit, and each scope's markdown at the last
+// the markdown of every editable scope for the box to edit, and each one's markdown at the last
 // commit, for Revert. And the notices: what changed since you last saw it.
 async function getPage(res, file, urlPath, { author, replies, telemetry, inTurn, live, seen, texts }) {
   const span = trace.getActiveSpan();
@@ -397,11 +397,13 @@ async function getScope(res, file, urlPath, id, { author, inTurn }) {
 //     "ancestors": ["5", "2"], the element's ancestors nearest first: where it lands if it's gone
 //   {"id": "7", "base": "…", "markdown": "…"}       replaces a scope with what its markdown says
 //     "spill": ["8", "9"], the other elements the box's last save made, replaces them too
+//   {"id": "7", "base": "…", "html": "…"}           a text scope's inner HTML, edited in place on the page:
+//     cleaned (domain/html-edits.mjs), it becomes the scope's content; the answer is a markdown save's
 //   {"id": "7", "base": "…", "field": value}       writes an input, textarea, or select's value into the file
 //     (domain/fields.mjs): true or false for a checkbox or radio, an array for a multiple select,
 //     a string for the rest. A field save that changed the file prints an Announcement.
 //   {"id": "7", "base": "…", "resolve": true}     Resolve: removes the element's thread; Done announces its turns
-// A directive or markdown save carries "session", its box session, which Done names.
+// A directive, markdown, or html save carries "session", its box session, which Done names.
 // The directive is the element's open turn: after a reply, setting it adds a turn to the thread.
 // A directive is a turn, not a change to content: it lands whatever happened to the content.
 // When its element is gone, it lands on the nearest ancestor the page holds, after the directive
@@ -440,15 +442,16 @@ async function putChange(req, res, file, urlPath, config) {
     }
     return config.inTurn(file, () => putReply(res, file, urlPath, change, config));
   }
-  const { id, base, directive, markdown, resolve, field, replies, spill, ancestors, session } = change ?? {};
-  const kinds = [typeof directive === 'string' && 'directive', typeof markdown === 'string' && 'markdown', resolve === true && 'resolve', field !== undefined && 'field'].filter(Boolean);
+  const { id, base, directive, markdown, html, attributes, resolve, field, replies, spill, ancestors, session } = change ?? {};
+  const isAttributes = attributes !== null && typeof attributes === 'object' && !Array.isArray(attributes);
+  const kinds = [typeof directive === 'string' && 'directive', typeof markdown === 'string' && 'markdown', typeof html === 'string' && 'html', isAttributes && 'attributes', resolve === true && 'resolve', field !== undefined && 'field'].filter(Boolean);
   const ids = (list) => Array.isArray(list) && list.every((s) => typeof s === 'string' && s !== id);
   const repliesOk = replies === undefined || (kinds[0] === 'directive' && Number.isInteger(replies) && replies >= 0);
   const spillOk = spill === undefined || (kinds[0] === 'markdown' && ids(spill));
   const ancestorsOk = ancestors === undefined || (kinds[0] === 'directive' && ids(ancestors));
-  const sessionOk = session === undefined || ((kinds[0] === 'directive' || kinds[0] === 'markdown') && typeof session === 'string' && session !== '');
+  const sessionOk = session === undefined || (['directive', 'markdown', 'html', 'attributes'].includes(kinds[0]) && typeof session === 'string' && session !== '');
   if (typeof id !== 'string' || typeof base !== 'string' || kinds.length !== 1 || !repliesOk || !spillOk || !ancestorsOk || !sessionOk) {
-    throw new HttpError(400, 'body must look like {"id": "<id>", "base": "<base>", "directive": "text", "replies"?: <n>, "ancestors"?: ["<id>"], "session"?: "<box session>"}, or with "markdown": "…", "spill"?: ["<id>"], "session"?: "<box session>", "resolve": true, or "field": <value> instead');
+    throw new HttpError(400, 'body must look like {"id": "<id>", "base": "<base>", "directive": "text", "replies"?: <n>, "ancestors"?: ["<id>"], "session"?: "<box session>"}, or with "markdown": "…", "spill"?: ["<id>"], "session"?: "<box session>"; "html": "…", "session"?: "<box session>"; "attributes": {"<name>": "value"}, "session"?: "<box session>"; "resolve": true; or "field": <value> instead');
   }
   return config.inTurn(file, () => applyChange(res, file, urlPath, change, kinds[0], config));
 }
@@ -516,9 +519,9 @@ async function putAgentChange(res, file, urlPath, { because, ...change }, { auth
 // A save in a box session is a draft: the session keeps what it landed, for the next draft and
 // for Done.
 async function applyChange(res, file, urlPath, change, kind, { author, resolved, live, seen, texts, sessions }) {
-  const { id, directive, markdown, spill = [], session } = change;
+  const { id, directive, markdown, html, attributes, spill = [], session } = change;
   const span = trace.getActiveSpan();
-  span?.setAttributes({ 'hrv.page': urlPath, 'hrv.change.kind': kind, 'hrv.scope.id': id, 'hrv.change.bytes': (directive ?? markdown ?? '').length });
+  span?.setAttributes({ 'hrv.page': urlPath, 'hrv.change.kind': kind, 'hrv.scope.id': id, 'hrv.change.bytes': (directive ?? markdown ?? html ?? (attributes && JSON.stringify(attributes)) ?? '').length });
   if (session) span?.setAttribute('hrv.box.session', session);
   if (spill.length) span?.setAttribute('hrv.spill.count', spill.length);
   const onDisk = await inSpan('read file', {}, () => readText(file));
@@ -538,13 +541,13 @@ async function applyChange(res, file, urlPath, change, kind, { author, resolved,
   resolved.note(file, id, revised.ended);
   const answer = answerOf(revised, author, step);
   if (kind === 'directive') sessions.said(file, session, landed(directive));
-  if (kind === 'markdown') sessions.wrote(file, session, answer.id ?? id, revised.contentBefore, answer.markdowns?.[answer.id ?? id]);
+  if (CONTENT.includes(kind)) sessions.wrote(file, session, answer.id ?? id, revised.contentBefore, answer.markdowns?.[answer.id ?? id]);
   if (kind === 'field' && revised.wrote) {
     const announcement = inSpan('announcement', {}, () => fieldAnnouncementOf(revised.document, id, revised.fieldBefore, author));
     span?.setAttribute('hrv.announced', !!announcement);
     if (announcement) announce({ page: urlPath, ...announcement });
   }
-  if (kind === 'markdown' || kind === 'field') {
+  if (CONTENT.includes(kind) || kind === 'field') {
     answer.notices = seen.saw(file, readRevision(onDisk, step), readRevision(revised.written, step), answer.id ?? id);
     span?.setAttribute('hrv.notice.count', answer.notices.length);
   }

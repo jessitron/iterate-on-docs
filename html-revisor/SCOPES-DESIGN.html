@@ -52,12 +52,60 @@
             <td data-no-revise><a href="#a1">A1</a></td>
           </tr>
           <tr>
-            <td>What can you pick to edit or direct?</td>
+            <td>What is a scope?</td>
             <td>
-              Any block: a section, a list, one item, a table, one cell, an svg text label. Each edits its whole content as markdown.
+              Any element you can click to leave a directive on: every block, link, image, and span, every <code>hr</code>, and an <code>svg</code> with every element inside it. A directive has a scope. Body, a table row, and a field carry IDs and take no directive: a click on a row picks its cell or its table, and a click in a field types into it.
+            </td>
+            <td data-no-revise><a href="#d6">D6</a>, <a href="#c6">C6</a></td>
+          </tr>
+          <tr>
+            <td>What is an editable scope?</td>
+            <td>
+              A scope whose whole content edits as markdown: any block, link, image, span, or svg text label, such as a section, a list, one item, a table, or one cell. An <code>hr</code>, an <code>svg</code>, and its shapes are scopes that aren't editable: they take a directive and nothing edits.
             </td>
             <td data-no-revise>
               <a href="#a1">A1</a>, <a href="#c1">C1</a>, <a href="#c6">C6</a>, <a href="#d6">D6</a>
+            </td>
+          </tr>
+          <tr>
+            <td>What is a text scope?</td>
+            <td>
+              An editable scope whose text edits where it sits on the page: a <code>p</code>, <code>h1</code>–<code>h6</code>, <code>li</code>, <code>dt</code>, <code>dd</code>, <code>td</code>, <code>th</code>, <code>pre</code>, <code>figcaption</code>, or <code>caption</code> holding phrasing content only: text, inline markup, <code>br</code>, <code>img</code>; or such a link that no text scope holds, as in a nav, whose <code>⌘K</code> edits its own <code>href</code>. A link in a paragraph edits with the paragraph. A list item holding a list, a cell holding a table, and a block holding an <code>svg</code> or a field edit as markdown alone. <code>textScope</code>, <code>markdownInPage</code>, and <code>switchesPlace</code> in <code>domain/scopes.mjs</code> hold the rules; <code>client.js</code> holds a copy, and a test checks the two agree on every element of the test pages.
+            </td>
+            <td data-no-revise>
+              <a href="#a1">A1</a>, <a href="#b2">B2</a>, <a href="#c1">C1</a>, <a href="#c6">C6</a>, <a href="#c11">C11</a>
+            </td>
+          </tr>
+          <tr>
+            <td>Editing text in place</td>
+            <td>
+              In edit mode, a text scope you edit is <code>contenteditable="plaintext-only"</code>: the browser keeps the caret, undo, spellcheck, and IME, pastes plain text, and leaves inline markup alone. In edit mode a click on it, or on a link or span in it, puts the caret where you clicked, and no box shows. In edit mode a click on an editable scope that holds blocks puts its markdown in the page, as <code>⌘/</code> shows it. In directive mode a click opens the box for a directive, and nothing edits. <code>⌘\</code>, from anywhere, or <code>m</code> outside a field, switches the mode, and the element you were on stays the one you're on: its box shows, or it goes into its editing state. Enter adds no line, but in a <code>pre</code>. A tag above the scope says <em>Text</em> or <em>Markdown</em>, the key that switches, and <code>✎ ⌘\</code>, which leaves for directive mode on this element. <code>⌘/</code> puts the markdown in the page in the text's place, in a field with a faint accent tint, and back; the edit stays open both ways. A cell's markdown sits in a stand-in cell that holds the cell's width, and the field fills it and wears the cell's padding, so the row keeps its cells, the column its width, and the text its place; only the height follows the markdown.
+            </td>
+            <td data-no-revise><code>test/client-text-in-place.test.mjs</code></td>
+          </tr>
+          <tr>
+            <td>What an edit in place saves</td>
+            <td>
+              The element's inner HTML, through an allowlist on the server (<code>cleanEdit</code> in <code>domain/html-edits.mjs</code>): <code>b</code> and <code>i</code> become <code>strong</code> and <code>em</code>; a block the browser made gives up its tag, and a <code>&lt;br&gt;</code> stands where it began; on an element without an ID, <code>style</code> comes off, and a bare <code>span</code> or a <code>font</code> gives up its tag; trailing <code>&lt;br&gt;</code>s and edge whitespace go; an <code>&amp;nbsp;</code> beside whitespace or at a line's edge becomes a space, and one between two words stays. In a <code>pre</code>, a <code>&lt;br&gt;</code> is a newline and <code>&amp;nbsp;</code> stays. The scope keeps its tag, attributes, ID, and directive, and an element inside that keeps its ID keeps the file's attributes. Blank text saves nothing.
+            </td>
+            <td data-no-revise><code>test/html-edits.test.mjs</code></td>
+          </tr>
+          <tr>
+            <td>Editing an svg label</td>
+            <td>
+              In edit mode a click on a <code>&lt;text&gt;</code> holding only text lays a field over it, in its font at its drawn size, its fill, aligned and growing from its <code>text-anchor</code>; the label hides under it. Enter, a click away, or the tag's <code>✎ ⌘\</code> saves; <code>Esc</code> leaves it. It saves as an edit in place does, its text escaped, so the label keeps its tag, attributes, ID, and directive (<code>svgLabel</code> in <code>domain/scopes.mjs</code>). A label holding a <code>&lt;tspan&gt;</code> edits as markdown in the box.
+            </td>
+            <td data-no-revise>
+              <code>test/client-scope-fields.test.mjs</code>, <code>test/attributes-save.test.mjs</code>
+            </td>
+          </tr>
+          <tr>
+            <td>Editing an image</td>
+            <td>
+              In edit mode a click on an image, in a paragraph or not, opens a popover with its <code>alt</code> and <code>src</code>. They save as attributes, set in place, the rest of the tag as it was (<code>saveAttributes</code> in <code>domain/html-edits.mjs</code>). An empty <code>alt</code> saves; an empty <code>src</code> doesn't.
+            </td>
+            <td data-no-revise>
+              <code>test/client-scope-fields.test.mjs</code>, <code>test/attributes-save.test.mjs</code>
             </td>
           </tr>
           <tr>
@@ -77,9 +125,9 @@
             <td data-no-revise><a href="#d9">D9</a>, <a href="#d10">D10</a></td>
           </tr>
           <tr>
-            <td>How big a scope edits as markdown?</td>
+            <td>How big is an editable scope?</td>
             <td>
-              Under 4 KB of HTML, not counting element IDs and directives. A bigger one, such as a page's body or a wrapper around a whole page, takes directives and has no Content field.
+              Under 4 KB of HTML, not counting element IDs and directives. A bigger one, such as a wrapper around a whole page, is a scope that isn't editable: it takes directives, and nothing edits.
             </td>
             <td data-no-revise><code>test/scopes.test.mjs</code>, "Size"</td>
           </tr>
@@ -353,9 +401,9 @@
       </div>
     </section>
     <section id="scopes">
-      <h2>What is a scope?</h2>
+      <h2>What is an editable scope?</h2>
       <p>
-        A scope is any block you can pick: you leave a directive on it, or edit its whole content as markdown. Each case has the same four parts: its name, the question it asks in grey, the example HTML in a dashed box, and a table of the scopes the example would make. Disagree with a row? Leave a directive on it.
+        A scope is anything you can pick to leave a directive on. An editable scope is one whose whole content you can also edit as markdown; these cases decide which those are. Each case has the same four parts: its name, the question it asks in grey, the example HTML in a dashed box, and a table of the editable scopes the example would make. Disagree with a row? Leave a directive on it.
       </p>
       <p class="scope-report">
         Under each example: its HTML (click to open), then a row for each element you could pick, nested inside the element that holds it, and one marked not pickable for each element inside data-no-revise. The last column is the markdown you would edit if you picked that element. ⟦svg⟧ marks something that isn't text riding inside the markdown.
@@ -1871,7 +1919,7 @@ node formatter.mjs try-me.html
       <div id="d6" class="case">
         <h4>D6. Text inside an SVG</h4>
         <p class="ask">
-          SVG <code>text</code> takes directives today. Is it a scope too, editable as markdown?
+          SVG <code>text</code> is a scope, as every element of an svg is. Is it an editable scope too, its label edited as markdown?
         </p>
         <div class="ex">
           <svg viewBox="0 0 240 40" width="240">

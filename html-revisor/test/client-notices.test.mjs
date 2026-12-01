@@ -104,6 +104,27 @@ test('notices: the docket steps through the changes in page order, and its check
     tab.close();
   }));
 
+test('notices: a click on the changes row goes to the first change, starts flipping, and leaves the mode', () =>
+  withServer(async (s) => {
+    (await openTab(s, 'page.html')).close();
+    agentEdit(s, '>Title<', '>Heading<');
+    agentEdit(s, '>two</li>', '>deux</li>');
+    const tab = await openTab(s, 'page.html');
+    const row = tab.layer.querySelector('.hrv-docket-main.hrv-row3');
+    const down = tab.layer.querySelectorAll('.hrv-step.hrv-row3')[1];
+    tab.click(down);
+    tab.click(down);
+    assert.equal(tab.steppedTo(), 'li');
+    assert.equal(tab.mode(), 'directive mode');
+    assert.equal(row.title, 'First change (c)');
+    tab.click(row);
+    assert.equal(tab.steppedTo(), 'h1', 'the first change, from wherever you were');
+    assert.equal(tab.mode(), 'directive mode', 'the mode stays');
+    tab.key('n');
+    assert.equal(tab.steppedTo(), 'li', 'n goes on to the next change');
+    tab.close();
+  }));
+
 test('notices: a directive takes the mark off its element, without a reload; your markdown save takes it off too', () =>
   withServer(async (s) => {
     (await openTab(s, 'page.html')).close();

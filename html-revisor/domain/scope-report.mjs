@@ -1,12 +1,13 @@
-// Scope reports: each scope in a piece of a page, nested, with the markdown you would edit for
+// Scope reports: each editable scope in a piece of a page, nested, with the markdown you would edit for
 // it. Tier II, pure functions over a DOM. scopes.mjs, the CLI, prints report; annotation.mjs
 // writes exampleReport under each example in SCOPES-DESIGN.html.
 import { rawHTML } from './canonical.mjs';
 import { noRevise, pickable } from './scopes.mjs';
 import { scopeMarkdown } from './to-markdown.mjs';
 
-// A scope: { el, markdown, children }. Every block element is one; so are links, images, spans,
-// and svg <text> labels (D6). The children are the scopes nested inside it.
+// An editable scope: { el, markdown, children }. Every block element is one; so are links, images,
+// spans, and svg <text> labels (D6). The children are the editable scopes nested inside it. hr and
+// svg shapes are scopes with no markdown, so the report leaves them out.
 export function scopeOf(el) {
   return { el, markdown: scopeMarkdown(el), children: scopesWithin(el) };
 }

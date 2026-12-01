@@ -4,20 +4,11 @@
 // the line of README's "Manual client checklist" it stands for.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { withServer, openTab, until } from './client-lib.mjs';
+import { withServer, openTab, until, commitAll } from './client-lib.mjs';
 
 const HELD = 'this element changed; close the box to see it';
 
-// Make the server's root a repository and commit everything in it, as it stands.
-function commitAll(dir) {
-  const run = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, stdio: 'ignore' });
-  run('init', '-q');
-  run('add', '.');
-  run('commit', '-q', '-m', 'turn');
-}
-
-// Checklist: "Typing in the Content field changes the file within about half a second, and the
+// Checklist: "Typing in the markdown changes the file within about half a second, and the
 // page when the save answers."
 test('a markdown save puts the answer\'s HTML in the page, and the box stays on the element', () =>
   withServer(async (s) => {
@@ -53,7 +44,7 @@ test('a list typed into a sentence: the box, the directive, and the next save fo
     const holder = [...tab.document.querySelectorAll('p')].at(-1);
     assert.equal(holder.textContent.trim(), 'one and two');
     const id = holder.getAttribute('data-hrv');
-    assert.ok(tab.box(), 'the box stays open');
+    assert.ok(tab.box() || tab.tucked(), 'the box stays open');
     assert.equal(tab.layer.querySelector('.hrv-box .hrv-what').textContent, 'p · one and two');
     assert.notEqual(id, listId, 'the paragraph is a new element, with an ID of its own');
     assert.equal(tab.layer.querySelector(`.hrv-marker[data-for="${listId}"]`), null, 'no marker on the old ID');
@@ -70,7 +61,7 @@ test('a list typed into a sentence: the box, the directive, and the next save fo
 
 // Checklist: "With a box open on an element, edit that element in the file on disk: the docket
 // says to close the box to see it, and the page holds still. Type a directive: it saves, and the
-// content on disk stays. Edit the Content: the docket says it wasn't saved, the box's footer says
+// content on disk stays. Edit the text or its markdown: the docket says it wasn't saved, the box's footer says
 // `not saved`, and the box keeps your text. Close the box: the change shows."
 test('the open box\'s element changed on disk: the swap waits for the box; a directive saves, a content edit is refused', () =>
   withServer(async (s) => {
@@ -152,7 +143,7 @@ test('the open box\'s directive changed on disk: the docket says so, and it show
 
 // Checklist: "While writing a new directive, Clear (or emptying the text, or `⌥⌘⌫` in the box)
 // removes the directive and the marker. Clear shows only when there is a directive, in both
-// boxes, and its tooltip names the hotkey. Clear leaves the box open with the Content field as
+// boxes, and its tooltip names the hotkey. Clear leaves the box open with the markdown as
 // you left it, and `⌘Z` brings the directive back."
 // ⌘Z is the browser's undo of typeOver's execCommand; linkedom has neither, so it isn't here.
 test('Clear, and ⌥⌘⌫, take the directive and its marker away and leave the box open', () =>
@@ -180,13 +171,13 @@ test('Clear, and ⌥⌘⌫, take the directive and its marker away and leave the
       assert.equal(tab.marker('p'), null, `${how}: the marker goes`);
       assert.ok(clear().hidden, `${how}: Clear hides`);
       await until(() => !s.read('page.html').includes('@AI'));
-      assert.ok(tab.box(), `${how}: the box stays open`);
-      assert.equal(tab.content().value, 'First paragraph, edited', `${how}: Content as you left it`);
+      assert.ok(tab.box() || tab.tucked(), `${how}: the box stays open`);
+      assert.equal(tab.content().value, 'First paragraph, edited', `${how}: the markdown as you left it`);
     }
     tab.close();
   }));
 
-// Checklist: "In a committed page, Revert shows on the Content line only after you change a
+// Checklist: "In a committed page, Revert shows on the editing tag only after you change a
 // scope. Clicking it puts the committed markdown back and saves. Delete a list item, then Revert
 // the list: the item returns."
 // ⌘Z taking the revert back is the browser's undo, out of the tab's reach.

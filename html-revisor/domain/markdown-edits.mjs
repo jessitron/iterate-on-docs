@@ -1,4 +1,4 @@
-// Markdown edits: the markdown the box shows for each scope, and what saving it does to the
+// Markdown edits: the markdown the box shows for each editable scope, and what saving it does to the
 // document. Tier II, pure functions over a DOM.
 import { parse, serialize, trimAscii } from './canonical.mjs';
 import { ID, assignIds, reconcile, elementById } from './identity.mjs';
@@ -8,8 +8,8 @@ import { scopeMarkdown } from './to-markdown.mjs';
 import { nodesFromMarkdown } from './from-markdown.mjs';
 import { normalize } from './format.mjs';
 
-// Each scope's markdown, by ID: what the box shows. Not body's, which nobody picks, and not a
-// scope too big to edit.
+// Each editable scope's markdown, by ID: what the box shows. Not body's, which nobody picks, and
+// not a scope too big to edit.
 export function markdownsOf(scopes) {
   return Object.fromEntries(
     scopes.filter((el) => el.hasAttribute(ID) && el.localName !== 'body' && editable(el)).map((el) => [el.getAttribute(ID), scopeMarkdown(el)]),
@@ -62,8 +62,8 @@ export function spillOf(el, ids) {
 
 // Replace a scope, and its spill, with what its markdown says. The elements you left or changed
 // keep their IDs and directives (scopeFromMarkdown); new ones get IDs. Returns the nodes that
-// replaced them, or null, changing nothing, for an element that isn't a scope, one too big to
-// edit, or blank markdown. The nodes go where the first of them was, and everything between the
+// replaced them, or null, changing nothing, for an element that isn't an editable scope (an hr,
+// an svg shape, one too big to edit), or blank markdown. The nodes go where the first of them was, and everything between the
 // first and the last goes.
 export function saveMarkdown(el, markdown, spill = []) {
   const document = el.ownerDocument;

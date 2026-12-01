@@ -1,5 +1,6 @@
 /* html-revisor client styles. The tool draws over the page and never styles it: page elements
-   get no classes, and the only rules that reach them set the cursor.
+   get no classes, and the only rules that reach them set the cursor, hide the one element
+   whose markdown you edit in the page, and outline the one whose text you edit in place.
    The server inlines this file into every page it serves; DESIGN.html links it.
    Components are scoped to #hrv-layer, the layer the client script adds, or to .hrv-layer,
    for showing them in a document. :is() keeps the ID's specificity, so page CSS can't win. */
@@ -39,14 +40,41 @@
    any page. --hrv-halo-filter draws it around any shape: four crisp 1px white shadows, then a soft
    dark one. Components in the material carry their own light ring instead. */
 
-/* Clicking an element leaves a directive on it; the cursor says so. Review mode off (the docket)
-   sets data-hrv-review="off" on the html element, which turns the cursor off. That attribute is
-   the one mark the tool puts on the page, and only this rule reads it. An element an agent marks
+/* In directive mode, clicking an element leaves a directive on it; the cursor says so. The client
+   sets data-hrv-mode on the html element, "edit" or "directive"; in edit mode the page keeps its
+   own cursors, a text cursor over text. That attribute is the one mark the tool puts on the page,
+   and only these rules read it. An element an agent marks
    data-no-revise, and all inside it, keeps the page's cursor: the second rule stops the copy
    cursor inheriting from a parent, and :where gives it no specificity, so any page rule wins.
    A link keeps its pointer. A field and its label are the page's to click, and keep their cursors. */
-html:not([data-hrv-review="off"]) [data-hrv]:not(html, body):not([data-no-revise], [data-no-revise] *, input, textarea, select, label:has(input, textarea, select)) { cursor: copy !important; }
-:where(html:not([data-hrv-review="off"]) [data-no-revise]:not(:any-link)) { cursor: auto; }
+html:not([data-hrv-mode="edit"]) [data-hrv]:not(html, body):not([data-no-revise], [data-no-revise] *, input, textarea, select, label:has(input, textarea, select)) { cursor: copy !important; }
+:where(html:not([data-hrv-mode="edit"]) [data-no-revise]:not(:any-link)) { cursor: auto; }
+
+/* Markdown in the page (⌘/): the scope's markdown field goes into the page in place of its
+   element, which hides. The field wears the element's font, size, margins and padding (the
+   client sets them on it); these rules take away what the page's own textarea styles would add.
+   A dashed accent rule says it's the tool's field, solid while you type, and a faint accent tint
+   tells it from the same words edited in place. */
+[data-hrv-in-markdown] { display: none !important; }
+textarea#hrv-in-page {
+  box-sizing: border-box; max-width: none; max-height: none; border: 0; border-radius: 0; box-shadow: none;
+  background: color-mix(in srgb, var(--hrv-accent) 6%, transparent);
+  resize: none; overflow: hidden; white-space: pre-wrap; cursor: text;
+  outline: 1px dashed var(--hrv-accent); outline-offset: 2px;
+}
+textarea#hrv-in-page:focus { outline-style: solid; }
+/* A cell's field fills its stand-in cell and wears the cell's padding, so the text, the column,
+   and the outline stay where the text in place had them. */
+td#hrv-stand-in, th#hrv-stand-in { padding: 0 !important; }
+#hrv-stand-in > textarea#hrv-in-page { outline-offset: 3px; }
+
+/* Text in place: with the box open on a text scope, its text edits where it sits. The text
+   cursor says you can type there, over the copy cursor; the ID in :is() outranks the rule above.
+   The same dashed accent rule as the field in the page, solid while you type. */
+:is([contenteditable="plaintext-only"][data-hrv], #hrv-in-place),
+:is([contenteditable="plaintext-only"][data-hrv], #hrv-in-place) * { cursor: text !important; }
+:is([contenteditable="plaintext-only"][data-hrv], #hrv-in-place) { outline: 1px dashed var(--hrv-accent); outline-offset: 2px; }
+:is([contenteditable="plaintext-only"][data-hrv], #hrv-in-place):focus { outline-style: solid; }
 
 /* Reset everything inside the layer so the page's CSS cannot leak in. */
 #hrv-layer { all: initial; display: block; position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647; }
@@ -144,6 +172,8 @@ html:not([data-hrv-review="off"]) [data-hrv]:not(html, body):not([data-no-revise
    --hrv-notch along that edge, so it points at the element when the box shifts to stay in view.
    Its two outer edges carry the ring; the inner half hides in the box.
    The box sits above markers (1), tips (2), and the docket (1): the box is what you're working in. */
+/* Tucked: in edit mode the box opens out of sight while you edit its element; ⌘\ shows it, in directive mode. */
+:is(#hrv-layer, .hrv-layer) .hrv-box.hrv-tucked { display: none; }
 :is(#hrv-layer, .hrv-layer) .hrv-box {
   position: absolute; width: 320px; padding: 8px; background: var(--hrv-surface); color: var(--hrv-text);
   box-shadow: var(--hrv-material); z-index: 3;
@@ -162,16 +192,24 @@ html:not([data-hrv-review="off"]) [data-hrv]:not(html, body):not([data-no-revise
 /* The header names the element: the icon, the tag, the start of its text. */
 :is(#hrv-layer, .hrv-layer) .hrv-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 :is(#hrv-layer, .hrv-layer) .hrv-what { display: block; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* The bar under the header: the element you hit, then each scope that holds it. Each one's tag
+   is a step: hovered, its element wears hover's crop marks; clicked, the box moves to it. The
+   box's own wears the accent rule under it. Hidden when nothing holds the element. */
+:is(#hrv-layer, .hrv-layer) .hrv-up { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px; margin: -2px 0 6px; font-size: 12px; color: var(--hrv-muted); }
+:is(#hrv-layer, .hrv-layer) .hrv-up[hidden] { display: none; }
+:is(#hrv-layer, .hrv-layer) .hrv-up-step { padding: 0 2px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--hrv-muted); font: var(--hrv-mono); font-size: 12px; cursor: pointer; }
+:is(#hrv-layer, .hrv-layer) .hrv-up-step:hover { color: var(--hrv-text); }
+:is(#hrv-layer, .hrv-layer) .hrv-up-step[aria-current] { color: var(--hrv-text); border-bottom-color: var(--hrv-accent); cursor: default; }
 /* Fields grow with their text (the client sets the height) up to --hrv-field-max, then scroll.
-   Dragging the grip sets it; a box so sized (.hrv-sized) holds Content at that height. */
+   Dragging the grip sets it; a box so sized (.hrv-sized) holds the directive at that height. */
 :is(#hrv-layer, .hrv-layer) .hrv-box textarea {
   display: block; width: 100%; height: 56px; min-height: 56px; max-height: var(--hrv-field-max, 240px); padding: 6px;
   border: 1px solid var(--hrv-line); background: var(--hrv-field); color: var(--hrv-text);
   resize: none; overflow: auto; white-space: pre-wrap; cursor: text;
 }
-/* The directive is what you say: prose type, like the thread. Only Content is monospace. */
+/* The directive is what you say: prose type, like the thread. */
 :is(#hrv-layer, .hrv-layer) .hrv-box textarea.hrv-directive { font: var(--hrv-font); }
-/* The thread, once the agent replies: one turn per block, between Content and your field.
+/* The thread, once the agent replies: one turn per block, above your field.
    A rule at the left says whose turn it is, magenta yours, green the agent's, and so does the
    word above it. It grows to 240px, then scrolls; it opens scrolled to the end. */
 :is(#hrv-layer, .hrv-layer) .hrv-thread { display: block; max-height: 240px; overflow: auto; margin-top: 6px; }
@@ -180,9 +218,7 @@ html:not([data-hrv-review="off"]) [data-hrv]:not(html, body):not([data-no-revise
 :is(#hrv-layer, .hrv-layer) .hrv-turn.hrv-agent { border-left-color: var(--hrv-reply); }
 :is(#hrv-layer, .hrv-layer) .hrv-who { display: block; color: var(--hrv-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
 :is(#hrv-layer, .hrv-layer) .hrv-says { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
-/* The Text field holds the element's markdown, syntax and all: monospace too. */
-:is(#hrv-layer, .hrv-layer) .hrv-box textarea.hrv-text { font: var(--hrv-mono); height: 32px; min-height: 32px; }
-:is(#hrv-layer, .hrv-layer) .hrv-box.hrv-sized textarea.hrv-text { min-height: var(--hrv-field-max); }
+:is(#hrv-layer, .hrv-layer) .hrv-box.hrv-sized textarea.hrv-directive { min-height: var(--hrv-field-max); }
 /* The grip: three diagonal ticks in the box's bottom-right corner, on a 20px target that
    overhangs the corner so it's easy to catch. Drag it either way to resize the box. */
 :is(#hrv-layer, .hrv-layer) .hrv-grip {
@@ -191,13 +227,48 @@ html:not([data-hrv-review="off"]) [data-hrv]:not(html, body):not([data-no-revise
 }
 :is(#hrv-layer, .hrv-layer) .hrv-grip:hover { --hrv-muted: var(--hrv-accent); }
 :is(#hrv-layer, .hrv-layer) .hrv-box textarea::placeholder { color: var(--hrv-muted); }
-/* Each field's label: small muted capitals, with the field's action (Revert, Clear) at the right. */
+/* Each field's label: small muted capitals, with the field's action (Clear) at the right. */
 :is(#hrv-layer, .hrv-layer) .hrv-label {
   display: flex; justify-content: space-between; align-items: center; margin: 6px 0 2px; color: var(--hrv-muted);
   font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em;
 }
 :is(#hrv-layer, .hrv-layer) .hrv-label:first-child { margin-top: 0; }
 :is(#hrv-layer, .hrv-layer) .hrv-box textarea:focus { outline: 1px solid var(--hrv-accent); outline-offset: -1px; border-color: var(--hrv-accent); }
+/* ⌘K in text edited in place: one field under the text, in the box's material, for a link's address. */
+:is(#hrv-layer, .hrv-layer) .hrv-link-ask {
+  position: absolute; width: 320px; padding: 6px; background: var(--hrv-surface); box-shadow: var(--hrv-material); z-index: 4;
+}
+:is(#hrv-layer, .hrv-layer) .hrv-link-ask input {
+  display: block; width: 100%; box-sizing: border-box; padding: 4px 6px; font: var(--hrv-font);
+  border: 1px solid var(--hrv-accent); outline: 1px solid var(--hrv-accent); outline-offset: -1px;
+  background: var(--hrv-field); color: var(--hrv-text);
+}
+:is(#hrv-layer, .hrv-layer) .hrv-link-ask input::placeholder { color: var(--hrv-muted); }
+/* An image's popover: its alt and src, each on a line with its name. */
+:is(#hrv-layer, .hrv-layer) .hrv-image-ask {
+  position: absolute; width: 320px; padding: 6px; background: var(--hrv-surface); box-shadow: var(--hrv-material); z-index: 4;
+  display: grid; gap: 6px; font: var(--hrv-font); color: var(--hrv-muted);
+}
+:is(#hrv-layer, .hrv-layer) .hrv-image-ask label { display: grid; grid-template-columns: 5em 1fr; align-items: center; gap: 6px; }
+:is(#hrv-layer, .hrv-layer) .hrv-image-ask input {
+  width: 100%; box-sizing: border-box; padding: 4px 6px; font: var(--hrv-font);
+  border: 1px solid var(--hrv-line); background: var(--hrv-field); color: var(--hrv-text);
+}
+:is(#hrv-layer, .hrv-layer) .hrv-image-ask input:is(:focus, [data-focus]) { border-color: var(--hrv-accent); outline: 1px solid var(--hrv-accent); outline-offset: -1px; }
+:is(#hrv-layer, .hrv-layer) .hrv-image-ask input::placeholder { color: var(--hrv-muted); }
+/* Under the fields, at the right: the pencil and ⌘\, as on the editing tag. */
+:is(#hrv-layer, .hrv-layer) .hrv-ask-foot { display: flex; justify-content: flex-end; }
+:is(#hrv-layer, .hrv-layer) .hrv-ask-foot .hrv-btn.hrv-quiet { padding: 0; font-size: 12px; }
+/* The pencil the markers wear, then ⌘\: leave a directive. */
+:is(#hrv-layer, .hrv-layer) .hrv-btn.hrv-to-directive { display: inline-flex; align-items: center; gap: 4px; }
+:is(#hrv-layer, .hrv-layer) .hrv-to-directive .hrv-icon { width: 12px; height: 12px; }
+/* An svg label's field lies over the label, in its type at its drawn size (client.js sets
+   those), with the dashed rule text edited in place wears; the label hides under it. */
+:is(#hrv-layer, .hrv-layer) .hrv-label-ask {
+  position: absolute; box-sizing: content-box; margin: 0; padding: 0; border: 0; background: transparent;
+  color: inherit; line-height: normal; outline: 1px solid var(--hrv-accent); outline-offset: 2px; z-index: 4;
+}
+[data-hrv-relabel] { visibility: hidden !important; }
 :is(#hrv-layer, .hrv-layer) .hrv-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
 :is(#hrv-layer, .hrv-layer) .hrv-hint { flex: 1; color: var(--hrv-muted); }
 /* The save status takes the hint's place: "saving…", "saved", "not saved". */
@@ -219,11 +290,28 @@ html:not([data-hrv-review="off"]) [data-hrv]:not(html, body):not([data-no-revise
    Hidden, it keeps its space, so the box doesn't change size when it appears. */
 :is(#hrv-layer, .hrv-layer) .hrv-btn.hrv-field-action { padding: 0; font-size: 12px; text-transform: none; letter-spacing: 0; }
 :is(#hrv-layer, .hrv-layer) .hrv-btn.hrv-field-action[hidden] { visibility: hidden; }
+/* Two actions on one line sit together at the right. */
+:is(#hrv-layer, .hrv-layer) .hrv-actions { display: flex; gap: 12px; }
 
-/* The docket: bottom right of the window. Icon and count switch review mode; the arrows step through
+/* The editing tag: a strip of the material above the top-left corner of the scope you edit.
+   It says how you edit it, "Text" or "Markdown", in the label's small capitals; then the key
+   that switches, "⌘/ markdown" or "⌘/ text", the pencil and ⌘\, and Revert, quiet buttons.
+   A part with nothing to say takes no space. */
+:is(#hrv-layer, .hrv-layer) .hrv-editing {
+  position: absolute; display: flex; align-items: center; gap: 10px; height: 20px; padding: 0 6px;
+  width: max-content; background: var(--hrv-surface); box-shadow: var(--hrv-material); white-space: nowrap; z-index: 1;
+}
+/* A button doesn't inherit nowrap: without it, the key wraps in the strip and clips. */
+:is(#hrv-layer, .hrv-layer) .hrv-editing > * { flex: none; white-space: nowrap; }
+:is(#hrv-layer, .hrv-layer) .hrv-editing[hidden],
+:is(#hrv-layer, .hrv-layer) .hrv-editing [hidden] { display: none; }
+:is(#hrv-layer, .hrv-layer) .hrv-editing-mode { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+:is(#hrv-layer, .hrv-layer) .hrv-editing .hrv-btn { padding: 0; font-size: 12px; }
+
+/* The docket: bottom right of the window. Icon, count, and mode switch the mode; the arrows step through
    the directives. A save error or the stale-file warning sits on top, in the error color. */
 :is(#hrv-layer, .hrv-layer) .hrv-docket {
-  position: fixed; right: 16px; bottom: 16px; z-index: 1; display: flex; flex-wrap: wrap; max-width: 360px;
+  position: fixed; right: 16px; bottom: 16px; z-index: 1; display: flex; flex-wrap: wrap; max-width: 400px;
   background: var(--hrv-surface); box-shadow: var(--hrv-material);
 }
 :is(#hrv-layer, .hrv-layer) .hrv-docket-msg { display: none; flex: 1 0 100%; padding: 6px 10px; border-bottom: 1px solid var(--hrv-line); color: var(--hrv-error); }
@@ -235,8 +323,12 @@ html:not([data-hrv-review="off"]) [data-hrv]:not(html, body):not([data-no-revise
 :is(#hrv-layer, .hrv-layer) :is(.hrv-docket-main, .hrv-step):hover { background: var(--hrv-button-hover); }
 :is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-none .hrv-step:not(.hrv-row3) { display: none; }
 :is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-none .hrv-docket-main { color: var(--hrv-muted); }
-:is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-off .hrv-docket-main { color: var(--hrv-muted); }
-:is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-off .hrv-icon { background: var(--hrv-muted); }
+/* The mode, after the count, quieter: "edit mode" or "directive mode". */
+:is(#hrv-layer, .hrv-layer) .hrv-mode { color: var(--hrv-muted); }
+:is(#hrv-layer, .hrv-layer) .hrv-mode::before { content: "· "; }
+/* The key that switches the mode from anywhere, and the mode it goes to, after it: "⌘\ edit mode",
+   a quiet button, as the editing tag's key. */
+:is(#hrv-layer, .hrv-layer) .hrv-btn.hrv-mode-key { padding: 0; margin-left: 4px; font-size: 12px; }
 /* The second row: new replies, threads where the agent spoke last, with the bubble and its own
    arrows. The third: changes, the notices, with green crop marks for an icon, a check that acks
    them all, and its own arrows. A row with none hides, and the docket is one row. Stacked, the
@@ -257,20 +349,11 @@ html:not([data-hrv-review="off"]) [data-hrv]:not(html, body):not([data-no-revise
 }
 :is(#hrv-layer, .hrv-layer) .hrv-seen-all { display: block; flex: none; width: 20px; height: 20px; padding: 3px; margin: -3px -4px -3px auto; cursor: pointer; }
 :is(#hrv-layer, .hrv-layer) .hrv-seen-all:hover { box-shadow: 0 0 0 1px var(--hrv-reply); }
-:is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-off .hrv-icon-changes { --ink: linear-gradient(var(--hrv-muted), var(--hrv-muted)); }
-:is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-off .hrv-seen-all { display: none; }
 :is(#hrv-layer, .hrv-layer) .hrv-icon-reply {
   display: inline-block; flex: none; width: 14px; height: 14px; vertical-align: -2px; background: var(--hrv-reply);
   -webkit-mask: var(--hrv-bubble) center / contain no-repeat; mask: var(--hrv-bubble) center / contain no-repeat;
 }
-:is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-off .hrv-icon-reply { background: var(--hrv-muted); }
-/* Review mode off hides the arrows: with the marks hidden there's nothing to step to. */
-:is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-off .hrv-step { display: none; }
-:is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-off.hrv-stacked { grid-template-columns: auto; }
 /* A reply just came: a green ring for 2 s, the way an error takes a red one. */
 :is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-arrived { box-shadow: 0 0 0 1px var(--hrv-reply), 0 4px 16px rgba(0, 0, 0, 0.45); }
 :is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-error { box-shadow: 0 0 0 1px var(--hrv-error), 0 4px 16px rgba(0, 0, 0, 0.45); }
 :is(#hrv-layer, .hrv-layer) .hrv-docket.hrv-error .hrv-docket-msg { display: block; }
-
-/* Review mode off: the markers go too, and the notices' marks. */
-:is(#hrv-layer, .hrv-layer).hrv-reading :is(.hrv-marker, .hrv-notice, .hrv-seen) { display: none !important; }

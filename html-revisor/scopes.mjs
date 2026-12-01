@@ -1,4 +1,4 @@
-// html-revisor scopes: what you can pick in a page, and the markdown you would edit for each.
+// html-revisor scopes: the editable scopes in a page, and the markdown you would edit for each.
 //
 //   node scopes.mjs <file>              prints the scope tree of the body
 //   node scopes.mjs --annotate <file>   writes, under each .ex example, its HTML and a table

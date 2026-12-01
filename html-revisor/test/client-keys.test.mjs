@@ -140,7 +140,7 @@ test('flip: Escape or a click elsewhere ends it', () =>
     tab.close();
   }));
 
-test('flip: keys go to the page with a modifier held, with review off, or while typing', () =>
+test('flip: keys go to the page with a modifier held, or while typing; they work in either mode', () =>
   withServer(async (s) => {
     const tab = await threeChanges(s);
     press(tab, 'c');
@@ -155,11 +155,11 @@ test('flip: keys go to the page with a modifier held, with review off, or while 
     assert.ok(!press(tab, 'ArrowDown', {}, typing), 'an input keeps its keys');
     assert.ok(!press(tab, 'c', {}, typing));
     assert.equal(tiles(tab).length, 3);
-    tab.click(tab.layer.querySelector('.hrv-docket-main'));
-    assert.ok(tab.docket().classList.contains('hrv-off'));
-    assert.ok(!press(tab, 'c'), 'review off: c is the page\'s');
-    assert.ok(!press(tab, 'ArrowDown'));
     assert.equal(tab.steps(), steps);
+    tab.click(tab.layer.querySelector('.hrv-docket-main'));
+    assert.equal(tab.mode(), 'edit mode');
+    assert.ok(press(tab, 'c'), 'edit mode: c flips too');
+    assert.equal(tab.steps(), steps + 1);
     tab.close();
   }));
 

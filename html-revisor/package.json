@@ -6,7 +6,7 @@
   "main": "server.mjs",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test",
+    "test": "NODE_OPTIONS='--max-old-space-size=2048 --import=./test/dom-inspect.mjs' node --test --test-timeout=60000",
     "vendor": "scripts/vendor"
   },
   "engines": {
@@ -21,6 +21,7 @@
     "@opentelemetry/sdk-trace-base": "2.12.0",
     "esbuild": "0.28.2",
     "linkedom": "0.18.13",
-    "markdown-it": "15.0.2"
+    "markdown-it": "15.0.2",
+    "playwright-core": "1.65.1"
   }
 }

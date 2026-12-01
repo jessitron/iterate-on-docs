@@ -8,12 +8,17 @@ import { scopeElements, editable } from './scopes.mjs';
 import { scopeMarkdown } from './to-markdown.mjs';
 import { fingerprint, baseOf, basesOf, threadBaseOf, around } from './bases.mjs';
 import { markdownsNear, saveMarkdown, spillOf, settle, spillIds, servedHTML, holderOf } from './markdown-edits.mjs';
+import { saveHTML, saveAttributes } from './html-edits.mjs';
 import { isField, fieldType, fieldValueOf, fitsField, fieldShape, setField } from './fields.mjs';
 
 // The step port: step(name, fn) runs fn and returns what it returns. The caller supplies it to
 // observe each step, as a span, and hands fn a note(attributes) for what the step found out;
 // left out, the steps just run.
 const justRun = (name, fn) => fn(() => {});
+
+// The saves of a scope's content, whose answer carries its HTML and markdowns, and whose box
+// session keeps the markdown before and after for the Announcement.
+export const CONTENT = ['markdown', 'html', 'attributes'];
 
 // A change that can't land, and nothing is written. why: what kind of conflict, for telemetry.
 // error: what the answer says. log: the line for the server's log, on a change that was not
@@ -78,6 +83,8 @@ function joined(document, holder, text, said, author) {
 function contentOf(el, author) {
   if (!editable(el)) return undefined;
   const copy = el.cloneNode(true);
+  // Inline markdown reads the scope's parent (an image alone in it, or in text): the copy gets one like it.
+  el.parentNode.cloneNode(false).appendChild(copy);
   removeThreads(copy, author);
   return scopeMarkdown(copy);
 }
@@ -96,8 +103,26 @@ function reviseMarkdown(document, el, { id, markdown }, spilled, author, step) {
   return { document: settled.document, changed, answer };
 }
 
-// change: {id, base, directive, replies?, ancestors?} | {id, base, markdown, spill?} | {id, base},
-// by kind: "directive", "markdown", "resolve", or "field" (change.field: the field's value, as
+// Set a text scope's content to the HTML the tab edited in place (html-edits.mjs). The scope
+// keeps its ID, so the answer is a markdown save's, with no spill: {html, id, spill: []}.
+function reviseHTML(document, el, { id, html }, author, step) {
+  const saved = step('set html', () => saveHTML(el, html, author));
+  if (saved.refused) return saved;
+  const changed = around([saved.el]);
+  return { document, changed, answer: { html: servedHTML([saved.el], author), id, spill: [] } };
+}
+
+// Set an image's alt and src, or a link's href (html-edits.mjs). The answer is an html save's.
+function reviseAttributes(document, el, { id, attributes }, author, step) {
+  const saved = step('set attributes', () => saveAttributes(el, attributes));
+  if (saved.refused) return saved;
+  return { document, changed: around([saved.el]), answer: { html: servedHTML([saved.el], author), id, spill: [] } };
+}
+
+// change: {id, base, directive, replies?, ancestors?} | {id, base, markdown, spill?} | {id, base, html}
+// | {id, base, attributes} | {id, base}, by kind: "directive", "markdown", "html" (a text scope's
+// inner HTML, edited in place, or an svg label's text), "attributes" (an image's alt and src, a
+// link's href), "resolve", or "field" (change.field: the field's value, as
 // fields.mjs says, for an input, textarea, or select). A directive on an element that is gone lands on the nearest of
 // its ancestors the page holds (ancestors: their IDs, nearest first), after the directive there;
 // said is what the directive's box session last landed, as the file holds it.
@@ -106,8 +131,9 @@ function reviseMarkdown(document, el, { id, markdown }, spilled, author, step) {
 //   {refused}: why the change can't be made at all
 //   the revision, for answerOf: {written, wrote, ended, answer, …}. written is the text to write
 //   when wrote is true. ended: the turns a Resolve took. answer: what a markdown save adds to it,
-//   or for a directive that moved, {id, from, directive}: where it landed, the ID it was typed
-//   on, and the directive there now. contentBefore: a markdown save's scope before it.
+//   or an html save, or for a directive that moved, {id, from, directive}: where it landed, the
+//   ID it was typed on, and the directive there now. contentBefore: a markdown or html save's
+//   scope before it, as markdown.
 //   fieldBefore: a field save's value before it.
 export function revise(text, change, kind, author, step = justRun, said = '') {
   const document = readRevision(text, step);
@@ -117,7 +143,7 @@ export function revise(text, change, kind, author, step = justRun, said = '') {
   const checked = check(el, holder ? { ...change, replies: undefined } : change, kind, author);
   if (checked.conflict) return checked;
   const ended = kind === 'resolve' ? threadOf(el, author) : [];
-  const contentBefore = kind === 'markdown' ? contentOf(el, author) : undefined;
+  const contentBefore = CONTENT.includes(kind) ? contentOf(el, author) : undefined;
   if (kind === 'directive' && holder) setDirective(el, joined(document, el, change.directive, said, author), author);
   else if (kind === 'directive') setDirective(el, change.directive, author);
   if (kind === 'resolve') step('resolve', () => removeThread(el, author));
@@ -129,8 +155,12 @@ export function revise(text, change, kind, author, step = justRun, said = '') {
     touched = setField(el, change.field);
   }
   const moved = holder ? { id: holder.getAttribute(ID), from: change.id, directive: collectDirectives(document, author)[holder.getAttribute(ID)] ?? '' } : {};
-  const revised = kind === 'markdown' ? reviseMarkdown(document, el, change, checked.spilled, author, step) : { document, changed: around(touched), answer: moved };
+  const revised = kind === 'markdown' ? reviseMarkdown(document, el, change, checked.spilled, author, step)
+    : kind === 'html' ? reviseHTML(document, el, change, author, step)
+    : kind === 'attributes' ? reviseAttributes(document, el, change, author, step)
+    : { document, changed: around(touched), answer: moved };
   if (!revised) return { refused: 'markdown edits need a scope under 4 KB and non-blank markdown' };
+  if (revised.refused) return revised;
   const written = step('serialize', () => serialize(revised.document));
   // A save the canonical file can't tell from what it holds writes nothing: a directive
   // differing only in edge whitespace (it's trimmed), markdown differing only in a trailing space.
@@ -156,7 +186,7 @@ export function answerOf({ document, changed, answer, kind, text, written }, aut
     note({ 'hrv.element.count': now.length });
     return basesOf(now, author);
   });
-  const markdowns = kind === 'markdown' ? { markdowns: step('markdowns', (note) => markdownsNear(served, now, note)) } : {};
+  const markdowns = CONTENT.includes(kind) ? { markdowns: step('markdowns', (note) => markdownsNear(served, now, note)) } : {};
   return { ok: true, count, ...answer, bases, ...markdowns, before: fingerprint(text), after: fingerprint(written) };
 }
 

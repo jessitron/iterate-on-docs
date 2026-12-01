@@ -293,7 +293,7 @@
       <h3 id="recs">Recommendations</h3>
       <ol>
         <li>
-          <strong>Give <code>tr</code> an ID</strong>, as <code>hr</code> and svg elements have: a unit, not a scope you pick. A new row wears one mark. A click between cells still picks the table, and a directive whose cell is gone lands on the table. Rows keep their IDs through a markdown edit of the table. <span class="state-done">Built.</span>
+          <strong>Give <code>tr</code> an ID</strong>, as <code>hr</code> and svg elements have. A row is a unit, not a scope you pick. A new row wears one mark. A click between cells still picks the table, and a directive whose cell is gone lands on the table. Rows keep their IDs through a markdown edit of the table. <span class="state-done">Built.</span>
         </li>
         <li>
           <strong>A parent's own content leaves out which children it holds and their order.</strong> It keeps its tag, attributes, and the text and inline elements right in it. Removals and moves get marks of their own (3 and 4), so the parent wears a mark only for a change to itself. It goes in with 3, since alone it would leave a removal with no mark anywhere.
@@ -376,7 +376,7 @@
       <p class="note">Answer on the question, or change my guess where it's wrong.</p>
       <div class="question">
         <p>
-          Is “unit” the word for an element with an ID? You can pick a scope and edit it as markdown. A unit is wider: every scope, and also an <code>hr</code>, a table row, each svg element, and a form field. It is what a notice sits on and what the agent's command takes. The word came from the editing research, and it is in <code>domain/notices.mjs</code> and the README's Design section. You haven't said yes to it.
+          Is “unit” the word for an element with an ID? A scope is what you can pick to direct, an <code>hr</code> and each svg element among them. A unit is wider: every scope, and also body, a table row, and a form field. It is what a notice sits on and what the agent's command takes. The word came from the editing research, and it is in <code>domain/notices.mjs</code> and the README's Design section. You haven't said yes to it.
         </p>
         <p class="guess">
           My guess: yes, or a word you like better; the concept needs one. If it stands, the README's Contract changes too: it says element IDs go “on each element you can pick”, which is loose for <code>hr</code>, svg parts, and rows, and it says the command takes a “scope”. A Contract change goes out to iterate-on-docs.

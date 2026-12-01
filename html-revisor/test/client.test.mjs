@@ -212,6 +212,12 @@ test('the docket counts new replies in a second row, steps through them, and rin
     assert.equal(tab.steppedTo(), 'h1', 'wraps around');
     tab.click(up);
     assert.equal(tab.steppedTo(), 'li');
+    const row = tab.layer.querySelector('.hrv-docket-main.hrv-row2');
+    assert.equal(row.title, 'First new reply');
+    const mode = tab.mode();
+    tab.click(row);
+    assert.equal(tab.steppedTo(), 'h1', 'a click on the row: the first new reply');
+    assert.equal(tab.mode(), mode, 'the mode stays');
     await until(() => !tab.docket().classList.contains('hrv-arrived'), 3000);
     tab.open('li');
     tab.type('thanks');
@@ -219,26 +225,41 @@ test('the docket counts new replies in a second row, steps through them, and rin
     tab.close();
   }));
 
-test('review off: the docket hides its arrows, and ⌥↓ goes to the page', () =>
+test('the docket names the mode; a click on it, or m, switches it, and ⌥↓ steps in both', () =>
   withServer(async (s) => {
-    const tab = await openTab(s, 'page.html');
+    const tab = await openTab(s, 'page.html', { mode: 'edit' });
+    const html = tab.document.documentElement;
+    assert.equal(tab.mode(), 'edit mode', 'a page opens in edit mode');
+    assert.equal(html.getAttribute('data-hrv-mode'), 'edit');
+    assert.ok(tab.key('m'));
+    assert.equal(tab.mode(), 'directive mode');
+    assert.equal(html.getAttribute('data-hrv-mode'), 'directive');
     tab.open('p');
     tab.type('look here');
     tab.done();
-    const altDown = () => {
-      const e = new tab.window.Event('keydown', { bubbles: true, cancelable: true });
-      Object.assign(e, { key: 'ArrowDown', altKey: true });
-      tab.document.body.dispatchEvent(e);
-    };
-    altDown();
-    assert.equal(tab.steppedTo(), 'p', 'review on, it steps');
+    assert.ok(tab.key('ArrowDown', { altKey: true }));
+    assert.equal(tab.steppedTo(), 'p', 'directive mode, it steps');
     tab.click(tab.layer.querySelector('.hrv-docket-main'));
-    assert.ok(tab.docket().classList.contains('hrv-off'));
+    assert.equal(tab.mode(), 'edit mode', 'a click on the docket switches back');
     const steps = tab.steps();
-    altDown();
-    assert.equal(tab.steps(), steps, 'review off, no step');
-    const css = fs.readFileSync(path.join(here, '..', 'client.css'), 'utf8');
-    assert.match(css, /\.hrv-docket\.hrv-off \.hrv-step \{ display: none; \}/, 'the arrows hide');
+    assert.ok(tab.key('ArrowDown', { altKey: true }));
+    assert.equal(tab.steps(), steps + 1, 'edit mode, it steps too');
+    assert.ok(!tab.key('m', { metaKey: true }), '⌘M is the browser\'s');
+    const typing = tab.document.createElement('input');
+    tab.document.body.appendChild(typing);
+    assert.ok(!tab.key('m', {}, typing), 'an input keeps its m');
+    assert.equal(tab.mode(), 'edit mode');
+    tab.close();
+  }));
+
+test('switching the mode closes the box', () =>
+  withServer(async (s) => {
+    const tab = await openTab(s, 'page.html');
+    tab.open('h1');
+    tab.type('look here');
+    tab.click(tab.layer.querySelector('.hrv-docket-main'));
+    assert.equal(tab.box(), null);
+    assert.ok(tab.marker('h1'), 'the directive stays');
     tab.close();
   }));
 
@@ -347,12 +368,12 @@ test('Cmd-click to a place in this page leaves an open box open', () =>
     tab.close();
   }));
 
-test('review off: Cmd-click to a place in this page is the browser\'s', () =>
+test('edit mode: Cmd-click to a place in this page scrolls there, as in directive mode', () =>
   withServer(async (s) => {
     s.write('links.html', LINKS);
-    const tab = await openTab(s, 'links.html');
-    tab.click(tab.layer.querySelector('.hrv-docket-main'));
-    assert.ok(!clickWith(tab, '#hash', { metaKey: true }).defaultPrevented);
+    const tab = await openTab(s, 'links.html', { mode: 'edit' });
+    assert.ok(clickWith(tab, '#hash', { metaKey: true }).defaultPrevented);
+    assert.match(tab.location.href, /#/);
     tab.close();
   }));
 
@@ -388,13 +409,13 @@ test('Done, Esc, and Cmd-Enter give focus back to the element, which keeps no ta
       'Cmd-Enter': () => key({ key: 'Enter', metaKey: true }),
     };
     for (const [how, close] of Object.entries(closers)) {
-      tab.open('p');
+      tab.open('ul');   // a list: a click on a text scope gives the caret to its text instead
       assert.ok(tab.document.activeElement === tab.field(), 'the box has focus');
       close();
       assert.equal(tab.box(), null);
-      assert.ok(tab.document.activeElement === tab.el('p'), `${how}: focus is on the paragraph`);
+      assert.ok(tab.document.activeElement === tab.el('ul'), `${how}: focus is on the list`);
       tab.open('h1');
-      assert.equal(tab.el('p').hasAttribute('tabindex'), false, `${how}: the paragraph leaves no tabindex`);
+      assert.equal(tab.el('ul').hasAttribute('tabindex'), false, `${how}: the list leaves no tabindex`);
       tab.done();
       assert.ok(tab.document.activeElement === tab.el('h1'));
     }
@@ -410,7 +431,7 @@ test('a link takes focus back as it is, and an element the save replaces keeps i
     assert.ok(tab.document.activeElement === tab.el(link));
     assert.equal(tab.el(link).getAttribute('tabindex'), null, 'a link needs none');
     tab.open('h1');
-    tab.type('A new title', tab.layer.querySelector('.hrv-box textarea.hrv-text'));
+    tab.type('A new title', tab.content());
     tab.done();
     await until(() => s.read('demo.html').includes('A new title') && tab.el('h1').textContent.includes('A new title'));
     assert.ok(tab.document.activeElement === tab.el('h1'), 'the new heading has focus');
@@ -445,14 +466,14 @@ test('a reply stays new through opening the box and reloading, until you add a t
     again.close();
   }));
 
-// A literal <p> typed in a paragraph's Content box is raw HTML, and a paragraph can't hold one:
+// A literal <p> typed in a paragraph's markdown is raw HTML, and a paragraph can't hold one:
 // the file splits it into paragraphs. The box goes on editing all of them, so each later save
 // replaces them instead of adding a copy beside them.
-test('a <p> typed in the Content box splits the paragraph; the next saves replace the split, not copy it', () =>
+test('a <p> typed in the markdown splits the paragraph; the next saves replace the split, not copy it', () =>
   withServer(async (s) => {
     const tab = await openTab(s, 'page.html');
     tab.open('p');
-    const content = () => tab.layer.querySelector('.hrv-box textarea.hrv-text');
+    const content = () => tab.content();
     const paragraphs = () => (s.read('page.html').match(/<p[ >]/g) ?? []).length;
     const before = paragraphs();
     const saves = ['I edited a <p>, with newlines', 'I edited a <p>, with newlines, and', 'I edited a <p>, with newlines, and got'];
@@ -470,7 +491,7 @@ test('a <p> typed in the Content box splits the paragraph; the next saves replac
     assert.equal(paragraphs(), before, 'markdown without the <p> puts back one paragraph');
     await until(() => shown()[0] === 'I edited a paragraph');
     assert.deepEqual(shown(), ['I edited a paragraph', 'Second bold paragraph'], 'and so does the tab');
-    assert.ok(tab.box(), 'the box stays open');
+    assert.ok(tab.box() || tab.tucked(), 'the box stays open');
     tab.close();
   }));
 

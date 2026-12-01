@@ -1,7 +1,7 @@
 // Notices: what changed in a page since you last saw it. Tier II, pure functions over a DOM.
 //
 // What you have seen is a snapshot, per element ID, of each unit's own content. A unit is an
-// element with an ID: a scope, a table row, an hr, an element of an svg, a form field. Its own content is the
+// element with an ID: a scope (hr and every element of an svg among them), body, a table row, a form field. Its own content is the
 // element, its attributes, and what sits in it, with each unit inside it standing as a
 // placeholder that names the unit's ID; an element that is no unit (a strong, a code) folds into
 // the unit around it. So a change in a paragraph changes the paragraph's own content and not

@@ -1,4 +1,4 @@
-// Annotation: under each .ex example in SCOPES-DESIGN.html, its HTML and a table of its scopes,
+// Annotation: under each .ex example in SCOPES-DESIGN.html, its HTML and a table of its editable scopes,
 // which scope-report.mjs builds. Tier II, pure functions over a DOM. Annotating again replaces each
 // report the way a markdown save replaces a scope: the report elements that came back keep
 // their IDs (identity.mjs) and directives (directives.mjs), so a rerun's diff shows only

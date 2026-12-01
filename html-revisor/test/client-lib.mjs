@@ -3,11 +3,13 @@
 // the docket say and what reaches the file, not where anything sits.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { parseHTML } from '../vendor/linkedom.mjs';
+import './dom-inspect.mjs';   // a failing assert on a node prints one line, not the tree
 import { createServer } from '../server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -71,8 +73,10 @@ function eventSourceFor(base, streams) {
 }
 
 // Open a page in a tab: GET it, parse it, and run client.js on it. The tab's fetches go to the
-// server; its localStorage is a Map that a second tab can share.
-export async function openTab(s, name, { storage = new Map() } = {}) {
+// server; its localStorage is a Map that a second tab can share. A page opens in edit mode;
+// the tab switches to directive mode (m) unless { mode: 'edit' }, since most tests here open a
+// box with a click.
+export async function openTab(s, name, { storage = new Map(), mode = 'directive' } = {}) {
   const html = await (await fetch(`${s.base}/${name}`)).text();
   const window = parseHTML(html);
   const { document } = window;
@@ -86,7 +90,7 @@ export async function openTab(s, name, { storage = new Map() } = {}) {
   // blur, and a focused element taken out of the page leaves it on the body.
   let focused = null;
   proto.focus = function () {
-    if (focused === this || !this.matches('a[href], button, input, select, textarea, [tabindex]')) return;
+    if (focused === this || !this.matches('a[href], button, input, select, textarea, [tabindex], [contenteditable]')) return;
     const was = focused;
     focused = null;
     was?.dispatchEvent(new window.Event('blur'));
@@ -95,6 +99,33 @@ export async function openTab(s, name, { storage = new Map() } = {}) {
   };
   Object.defineProperty(document, 'activeElement', { get: () => (focused?.isConnected ? focused : document.body) });
   document.execCommand = () => false;
+  // A selection, as a browser keeps one: one range, its ends a node and an offset. linkedom's
+  // Range has no ends, so the tab gives it some, once: tabs share linkedom's prototype.
+  const Range = document.createRange().constructor.prototype;
+  const selectContents = Range.selectNodeContents;
+  if (!Range.setStart) Object.assign(Range, {
+    setStart(node, offset) { Object.assign(this, { startContainer: node, startOffset: offset }); },
+    setEnd(node, offset) { Object.assign(this, { endContainer: node, endOffset: offset }); },
+    collapse(toStart) {
+      if (toStart) this.setEnd(this.startContainer, this.startOffset);
+      else this.setStart(this.endContainer, this.endOffset);
+    },
+    selectNodeContents(node) {
+      selectContents.call(this, node);
+      this.setStart(node, 0);
+      this.setEnd(node, node.nodeType === 3 ? node.data.length : node.childNodes.length);
+    },
+  });
+  if (!('collapsed' in Range)) Object.defineProperty(Range, 'collapsed', {
+    get() { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; },
+  });
+  let range = null;
+  window.getSelection = () => ({
+    get rangeCount() { return range ? 1 : 0; },
+    getRangeAt: () => range,
+    removeAllRanges() { range = null; },
+    addRange(r) { range = r; },
+  });
   Object.assign(window.Node, { DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4 });
   const streams = [];
   const beacons = [];
@@ -129,27 +160,75 @@ export async function openTab(s, name, { storage = new Map() } = {}) {
   const el = (selector) => document.querySelector(selector);
   const tab = {
     window, document, layer, el, location,
+    context,   // the script's globals: a test can stand in its own getComputedStyle
     // The element the docket last stepped to: its tag. No layout, so no tip shows.
     steppedTo: () => scrolled.at(-1)?.localName,
     steps: () => scrolled.length,
     idOf: (selector) => el(selector).getAttribute('data-hrv'),
-    box: () => layer.querySelector('.hrv-box'),
+    box: () => layer.querySelector('.hrv-box:not(.hrv-tucked)'),   // in sight
+    tucked: () => layer.querySelector('.hrv-box.hrv-tucked'),       // open out of sight, in edit mode
     field: () => layer.querySelector('.hrv-box textarea.hrv-directive'),
-    content: () => layer.querySelector('.hrv-box textarea.hrv-text'),
+    // The open box's markdown field, in the page, where it edits: ⌘/ puts it there when it
+    // isn't. Null with no box open, or when the scope's markdown can't stand in the page.
+    // Directive mode edits nothing, so in directive mode ⌘\ switches to edit mode first, and
+    // the box tucks; the tab is in edit mode after.
+    content() {
+      let box = layer.querySelector('.hrv-box');
+      if (!box) return null;
+      if (tab.mode() === 'directive mode') {
+        tab.key('\\', { metaKey: true });
+        box = layer.querySelector('.hrv-box');
+      }
+      if (!document.getElementById('hrv-in-page')) tab.key('/', { metaKey: true }, box);
+      return document.getElementById('hrv-in-page');
+    },
     marker: (selector) => layer.querySelector(`.hrv-marker[data-for="${tab.idOf(selector)}"]`),
     turns: () => [...layer.querySelectorAll('.hrv-box .hrv-turn')].map((t) => [t.querySelector('.hrv-who').textContent, t.querySelector('.hrv-says').textContent]),
     docket: () => layer.querySelector('.hrv-docket'),
-    count: () => layer.querySelector('.hrv-docket-main:not(.hrv-row2) > span:last-child').textContent,
+    count: () => layer.querySelector('.hrv-docket .hrv-count').textContent,
+    mode: () => layer.querySelector('.hrv-docket .hrv-mode').textContent,
+    // A key pressed with nothing focused, as the page hears it; whether the tool took it.
+    key(key, init = {}, target = document.body) {
+      const e = new window.Event('keydown', { bubbles: true, cancelable: true });
+      Object.assign(e, { key }, init);
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    },
     message: () => layer.querySelector('.hrv-docket-msg').textContent,
     hint: () => layer.querySelector('.hrv-box .hrv-hint').textContent,   // the box's footer
     label: () => layer.querySelector('.hrv-box textarea.hrv-directive').previousElementSibling.firstChild.textContent,
     click(node) { node.dispatchEvent(new window.Event('click', { bubbles: true, cancelable: true })); },
     open(selector) { tab.click(el(selector)); },
+    // The box open on this element, tucked, with the element in its editing state: a click in
+    // directive mode, then ⌘\ to edit mode. Unlike a click in edit mode, it edits the element
+    // itself and not the text scope around it. The tab is in edit mode after; the box's
+    // buttons and field are in the tab's reach though it is out of sight.
+    edit(selector) {
+      if (tab.mode() === 'edit mode') tab.key('\\', { metaKey: true });
+      tab.open(selector);
+      tab.key('\\', { metaKey: true });
+    },
     type(text, field = tab.field()) {
       field.value = text;
       field.dispatchEvent(new window.Event('input', { bubbles: true }));
     },
-    button(text) { return [...layer.querySelectorAll('.hrv-box button')].find((b) => b.textContent === text); },
+    // Select from one text offset to another, as a drag would; end defaults to a caret.
+    select(startNode, startOffset, endNode = startNode, endOffset = startOffset) {
+      const r = document.createRange();
+      r.setStart(startNode, startOffset);
+      r.setEnd(endNode, endOffset);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(r);
+    },
+    // The selected text, as the tab's range holds it.
+    selected() {
+      const r = window.getSelection().getRangeAt(0);
+      if (!r || r.startContainer.nodeType !== 3 || r.endContainer.nodeType !== 3) return null;
+      if (r.startContainer === r.endContainer) return r.startContainer.data.slice(r.startOffset, r.endOffset);
+      return r.startContainer.data.slice(r.startOffset) + '…' + r.endContainer.data.slice(0, r.endOffset);
+    },
+    // A button in the box, or on the editing tag (Revert).
+    button(text) { return [...layer.querySelectorAll('.hrv-box button, .hrv-editing button')].find((b) => b.textContent === text); },
     done() { tab.click(tab.button('Done')); },
     // The spans the tab has posted so far, oldest batch first.
     spans: async () => (await Promise.all(beacons.map((b) => b.text()))).flatMap((body) => JSON.parse(body)),
@@ -159,7 +238,16 @@ export async function openTab(s, name, { storage = new Map() } = {}) {
     close() { streams.forEach((e) => e.close()); timers.forEach((t) => clearTimeout(t)); },
   };
   await tab.connected();
+  if (mode === 'directive') tab.key('m');
   return tab;
+}
+
+// Make the server's root a repository and commit everything in it, as it stands: Revert's ground.
+export function commitAll(dir) {
+  const run = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, stdio: 'ignore' });
+  run('init', '-q');
+  run('add', '.');
+  run('commit', '-q', '-m', 'turn');
 }
 
 // ms is how long to wait. A message there would make the wait endless, so it is refused.

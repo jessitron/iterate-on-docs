@@ -61,7 +61,7 @@
           <tr>
             <td>What starts flipping through changes?</td>
             <td>
-              <kbd>c</kbd>. The c in the docket's changes row is underlined, so the docket teaches the key.
+              <kbd>c</kbd>, or a click on the docket's changes row: either goes to the first change, and the mode stays as it was. The c in the changes row is underlined, so the docket teaches the key.
             </td>
           </tr>
           <tr>
@@ -85,9 +85,9 @@
             <td><kbd>Escape</kbd>.</td>
           </tr>
           <tr>
-            <td>Review mode</td>
+            <td>Mode</td>
             <td>
-              Its own row on the docket, “Review on”, with the r underlined. <kbd>r</kbd> turns review off and on. Clicking the directives or changes row moves through them and no longer switches review mode.
+              Edit mode, where a page opens, and directive mode, where a click opens the box; review mode became directive mode. <kbd>m</kbd> switches outside a text field and <kbd>⌘\</kbd> from anywhere, and the docket names the mode after the directives' count, then <kbd>⌘\</kbd> and the mode it goes to: "edit mode ⌘\ directive mode". A click on that first row switches the mode; a click on the new-replies row or the changes row goes to its first. Open: whether the mode takes its own row, with the m underlined, so that clicking the directives row moves through them too.
             </td>
           </tr>
           <tr>
@@ -99,7 +99,7 @@
     </section>
     <section id="docket">
       <h2>The docket</h2>
-      <svg viewBox="0 0 900 230" role="img" aria-label="The docket today and proposed. Today: a directives row and a changes row, each with up and down arrows; clicking a count switches review mode. Proposed: a Review on row with r underlined, a directives row with d underlined, a changes row with c underlined, and n and p in place of the arrows.">
+      <svg viewBox="0 0 900 230" role="img" aria-label="The docket today and proposed. Today: a directives row and a changes row, each with up and down arrows; clicking the directives row switches the mode, and clicking the changes row goes to the first change. Proposed: a Review on row with r underlined, a directives row with d underlined, a changes row with c underlined, and n and p in place of the arrows.">
         <text x="30" y="30" class="name">Today, on main</text>
         <rect x="30" y="44" width="300" height="80" rx="8" class="dock"></rect>
         <circle cx="50" cy="66" r="5" class="you"></circle>
@@ -111,7 +111,7 @@
         <text x="64" y="107" class="dock-text">2 changes ✓</text>
         <text x="262" y="107" class="dock-text">↑</text>
         <text x="296" y="107" class="dock-text">↓</text>
-        <text x="30" y="150" class="muted">A click on a count switches review mode.</text>
+        <text x="30" y="150" class="muted">A click on directives switches the mode; on changes, the first.</text>
         <text x="30" y="168" class="muted">↑ ↓ flip while flipping; they also scroll the page.</text>
         <text x="460" y="30" class="name">Proposed</text>
         <rect x="460" y="44" width="300" height="116" rx="8" class="dock"></rect>
@@ -185,14 +185,14 @@
             </td>
           </tr>
           <tr>
-            <td><kbd>r</kbd></td>
-            <td>Nothing. A click on a docket count switches review mode.</td>
-            <td>The Review row, and <kbd>r</kbd>.</td>
+            <td><kbd>m</kbd></td>
+            <td>Switches between edit mode and directive mode, as a click on the docket's directives row does.</td>
+            <td>The mode's own row, maybe.</td>
           </tr>
         </tbody>
       </table>
       <p class="note">
-        The keys stay with the page while a directive box is open, while focus is in a field, and with ⌘, Ctrl, ⌥, or Shift held, so ⌥↑ and ⌥↓ still step directives.
+        The keys stay with the page while a directive box is open, while focus is in a field, and with ⌘, Ctrl, ⌥, or Shift held, so ⌥↑ and ⌥↓ still step directives. <kbd>⌘\</kbd> is the one that works everywhere: it switches the mode from text in place, the markdown field, or the box.
       </p>
     </section>
     <section id="questions">
@@ -218,7 +218,7 @@
           A click on a docket row: does it start moving through that row, the same as its key?
         </p>
         <p class="guess">
-          My guess: yes. That's what frees the click from review mode, which moves to its own row.
+          My guess: yes. The changes and new-replies rows do so now: a click goes to the first. The directives row still switches the mode, since it names the mode; a row of the mode's own would free that click too.
         </p>
       </div>
     </section>

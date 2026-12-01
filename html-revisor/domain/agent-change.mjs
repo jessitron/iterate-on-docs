@@ -7,8 +7,9 @@
 // drop: each thread rides with its element by ID, and one whose element the change took out
 // moves up to the nearest element that holds it now.
 import { parse, serialize, canonicalize, formatElement, VOID, RAW } from './canonical.mjs';
-import { ID, elementById, assignIds, reconcile } from './identity.mjs';
+import { ID, elementById, assignIds } from './identity.mjs';
 import { allComments, isTurn, REPLY, removeThreads, pinTurns, repinTurns } from './directives.mjs';
+import { takePlace } from './html-edits.mjs';
 import { meaningful } from './scopes.mjs';
 import { baseOf } from './bases.mjs';
 import { readRevision } from './revision.mjs';
@@ -102,26 +103,8 @@ function replace(document, { id, version, html }, author) {
   const roots = nodes.filter(meaningful);
   if (roots.length !== 1 || roots[0].nodeType !== 1) return refused('replace takes one root element: the scope\'s new content');
   const root = roots[0];
-  const inside = new Set([...old.querySelectorAll(`[${ID}]`)].map(idOf));
-  const stated = statedIds(root, inside);
-  reconcile([old], [root]);
-  const claimed = new Set([id, ...stated.values()]);
-  for (const e of [...root.querySelectorAll(`[${ID}]`)]) if (!stated.has(e) && claimed.has(idOf(e))) e.removeAttribute(ID);
-  for (const [e, kept] of stated) e.setAttribute(ID, kept);
-  root.setAttribute(ID, id);
-  const byId = new Map([root, ...root.querySelectorAll(`[${ID}]`)].map((e) => [idOf(e), e]));
-  const pins = pinTurns(document, author);
-  old.replaceWith(root);
-  repinTurns(pins, (owner) => byId.get(idOf(owner)) ?? root, author);
+  takePlace(document, old, root, author);
   return { holder: root, touched: [root.parentElement, root, ...root.querySelectorAll('*')] };
-}
-
-// The IDs the agent kept: each element in root whose ID was inside the scope and is written once.
-function statedIds(root, inside) {
-  const els = [...root.querySelectorAll(`[${ID}]`)];
-  const count = new Map();
-  for (const e of els) count.set(idOf(e), (count.get(idOf(e)) ?? 0) + 1);
-  return new Map(els.filter((e) => inside.has(idOf(e)) && count.get(idOf(e)) === 1).map((e) => [e, idOf(e)]));
 }
 
 // New content beside a scope or at the end of one. All of it is new: any ID in it comes off.

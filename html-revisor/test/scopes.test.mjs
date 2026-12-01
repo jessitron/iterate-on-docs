@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalize } from '../domain/format.mjs';
 import { parse, serialize, canonicalHTML } from '../domain/canonical.mjs';
-import { editable, EDIT_LIMIT, scopeElements } from '../domain/scopes.mjs';
+import { editable, EDIT_LIMIT, scopeElements, textScope, markdownInPage, switchesPlace } from '../domain/scopes.mjs';
 import { scopeMarkdown } from '../domain/to-markdown.mjs';
 import { roundTrips } from '../domain/from-markdown.mjs';
 import { scopesWithin } from '../domain/scope-report.mjs';
@@ -359,3 +359,38 @@ test('element IDs and directives do not count toward the limit', () => {
   assert.equal(editable(marked), true);
   assert.equal(editable(body(`<p>${text}${'y'.repeat(200)}</p>`).firstElementChild), false);
 });
+
+// ---- Where an editable scope edits ----
+
+// [what, the HTML, the element in it, text in place, markdown in the page, switches]. The client
+// holds the same rules; client-scope-rules.test.mjs holds it to these.
+const PLACES = [
+  ['a paragraph', '<p>a <b>b</b></p>', 'p', true, true, true],
+  ['a heading', '<h2>A table</h2>', 'h2', true, true, true],
+  ['a list item', '<ul><li>a</li></ul>', 'li', true, true, true],
+  ['a list item holding a list', '<ul><li>a<ul><li>b</li></ul></li></ul>', 'li', false, true, false],
+  ['a list', '<ul><li>a</li></ul>', 'ul', false, true, false],
+  ['a cell holding code', '<table><tr><td>a <code>p</code></td></tr></table>', 'td', true, true, true],
+  ['a cell holding a table', '<table><tr><td><table><tr><td>x</td></tr></table></td></tr></table>', 'td', false, true, false],
+  ['a header cell', '<table><tr><th>a</th></tr></table>', 'th', true, true, true],
+  ['a table', '<table><tr><td>a</td></tr></table>', 'table', false, true, false],
+  ['a section holding blocks', '<section><h2>T</h2><p>x</p></section>', 'section', false, true, false],
+  ['a pre', '<pre>a\n  b</pre>', 'pre', true, true, true],
+  ['a link no text scope holds', '<nav><a href="#x">x</a></nav>', 'a', true, true, true],
+  ['a link in a paragraph', '<p>see <a href="#x">x</a></p>', 'a', false, true, false],
+  ['an svg label', '<svg><text>label</text></svg>', 'text', false, false, false],
+  ['an svg shape', '<svg><rect width="1" height="1"></rect><text>l</text></svg>', 'rect', false, false, false],
+  ['an image', '<div><img src="x.png" alt="x"><p>y</p></div>', 'img', false, true, false],
+  ['a paragraph marked data-no-revise', '<p data-no-revise>a</p>', 'p', false, false, false],
+  ['a paragraph inside data-no-revise', '<div data-no-revise><p>a</p><p>b</p></div>', 'p', false, false, false],
+];
+
+for (const [what, html, selector, text, page, switches] of PLACES) {
+  test(`where it edits: ${what}`, () => {
+    const el = body(html).querySelector(selector);
+    assert.deepEqual(
+      { text: textScope(el), page: markdownInPage(el), switches: switchesPlace(el) },
+      { text, page, switches },
+    );
+  });
+}

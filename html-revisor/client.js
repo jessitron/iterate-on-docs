@@ -6,14 +6,17 @@
 
   var directives = {};      // id -> text, the full current set: each element's open turn
   var threads = {};         // id -> [{prefix, text}], the settled turns of each thread with a reply
-  var markdowns = {};       // id -> markdown of each scope, as the server last saw it
-  var committed = {};       // id -> markdown of each scope at the file's last commit, for Revert
-  var edits = {};           // id -> markdown typed for a scope in this tab, not yet answered
+  var markdowns = {};       // id -> markdown of each editable scope, as the server last saw it
+  var committed = {};       // id -> markdown of each editable scope at the file's last commit, for Revert
+  var edits = {};           // id -> markdown typed for an editable scope in this tab, not yet answered
+  var htmls = {};           // id -> inner HTML of a text scope as you edited it in place, not yet answered
+  var attrs = {};           // id -> {name: value}: an image's alt and src, or a link's href, as you set them, not yet answered
   var spills = {};          // id -> {session, ids}: the other elements a box's last save made, which its next save replaces
   var bases = {};           // id -> base: the element's content as the server last saw it
   var markers = {};         // id -> marker element
   var box = null;           // the open directive box, if any
   var boxId = null;         // id of the element the open box is for
+  var boxTucked = false;    // the open box is out of sight: you edit its element in edit mode, and ⌘\ shows it
   var boxOpened = null;     // what the open box opened with: {session, directive}
   var boxSent = '';         // the open turn the box opened on: sent, so it shows in the thread, and the field adds to it
   var saveTimer = null;
@@ -107,8 +110,9 @@
     return node instanceof Element && !!node.closest('[data-no-revise]');
   }
 
-  // The nearest element with an ID, never html or body, and none in a data-no-revise element.
-  // A table row has an ID, for its notice, and is no scope: a click on it picks the table.
+  // The scope a click picks: the nearest element with an ID, never html or body, and none in a
+  // data-no-revise element. A table row has an ID, for its notice, and is no scope: a click on it
+  // picks the table. A field is no scope either: a click in it types.
   function targetElement(node) {
     if (!(node instanceof Element) || noRevise(node) || isField(node)) return null;
     var el = node.closest('[data-hrv]:not(tr)');
@@ -118,9 +122,46 @@
 
   var SPACE = /[ \t\n\r\f]+/g;   // the whitespace HTML collapses; not U+00A0
 
-  // A scope edits as markdown; the server sent the markdown of each one.
+  // Whether the element is an editable scope, one that edits as markdown; the server sent the
+  // markdown of each one. Every element targetElement finds is a scope and takes a directive.
   function isScope(id) {
     return typeof markdowns[id] === 'string';
+  }
+
+  // A text scope: an editable scope whose text edits where it sits on the page. One of these
+  // blocks, holding phrasing content only: text, inline markup, br, img. The rule is textScope in
+  // domain/scopes.mjs, which refuses an html save anywhere else; these lists are its.
+  var TEXT_SCOPE = /^(p|h[1-6]|li|dt|dd|td|th|pre|figcaption|caption)$/;
+  var BLOCK_TAGS = ('address article aside blockquote body details dialog div dl dd dt fieldset figcaption figure ' +
+    'footer form h1 h2 h3 h4 h5 h6 header hgroup hr li main menu nav ol p pre section summary ' +
+    'table caption colgroup thead tbody tfoot tr th td ul').split(' ');
+  var NONPROSE_TAGS = 'svg picture video audio canvas iframe embed object math input button select textarea meter progress hr'.split(' ');
+  // A link is one too when no text scope holds it: a link in a paragraph edits with the paragraph.
+  function isTextScope(id) {
+    var el = elementFor(id);
+    var link = !!el && el.localName === 'a';
+    if (!el || !isScope(id) || !(link || TEXT_SCOPE.test(el.localName)) || el.closest('svg') || noRevise(el)) return false;
+    var phrasing = Array.prototype.every.call(el.querySelectorAll('*'), function (d) {
+      return BLOCK_TAGS.indexOf(d.localName) < 0 && NONPROSE_TAGS.indexOf(d.localName) < 0;
+    });
+    if (!phrasing || !link) return phrasing;
+    for (var a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      if (a.hasAttribute('data-hrv') && isTextScope(a.getAttribute('data-hrv'))) return false;
+    }
+    return true;
+  }
+
+  // An svg label: a <text> holding text alone, an editable scope. In edit mode its text edits in
+  // a field laid over it (askLabel). The rule is svgLabel in domain/scopes.mjs.
+  function isLabel(id) {
+    var el = elementFor(id);
+    return !!el && isScope(id) && el.localName === 'text' && !!el.closest('svg') && el.children.length === 0 && !noRevise(el);
+  }
+
+  // An image: in edit mode, its alt and src edit in a popover under it (askImage).
+  function isImage(id) {
+    var el = elementFor(id);
+    return !!el && isScope(id) && el.localName === 'img' && !noRevise(el);
   }
 
   // Where the layer's origin sits in the document. Zero unless body is positioned.
@@ -174,13 +215,16 @@
 
   var hovered = null;
   var flashed = null;       // the element the docket just stepped to; its marks show for a moment
-  var reviewing = true;     // review mode: hover marks, copy cursor, click to open, markers
+  // The mode: edit mode, where a page opens, or directive mode. In edit mode a click on an
+  // editable scope edits it, and its tag's ✎ ⌘\ switches to directive mode; in directive mode a click
+  // opens the box on any scope (setDirecting).
+  var directing = false;
   var hoverCrop = makeCrop('hrv-crop');
   var selectedCrop = makeCrop('hrv-crop hrv-selected');
 
-  // The open box's element shows its heavier marks instead. Out of review mode, only a step shows marks.
+  // The open box's element shows its heavier marks instead.
   function positionHover() {
-    var el = flashed || (reviewing ? hovered : null);
+    var el = flashed || hovered;
     positionCrop(hoverCrop, el && el !== elementFor(boxId) ? el : null);
   }
 
@@ -190,10 +234,10 @@
     positionHover();
   }
 
-  // Over a marker or a check tile, its element shows crop marks too.
+  // Over a marker, a check tile, or a scope on the box's bar, its element shows crop marks too.
   document.addEventListener('mouseover', function (e) {
     if (!inLayer(e.target)) { setHover(targetElement(e.target)); return; }
-    var marker = e.target.closest('.hrv-marker, .hrv-seen');
+    var marker = e.target.closest('.hrv-marker, .hrv-seen, .hrv-up-step');
     setHover(marker ? elementFor(marker.getAttribute('data-for')) : null);
   }, true);
 
@@ -237,7 +281,7 @@
     var o = layerOrigin();
     var els = [];
     function add(tile, id, second) {
-      var el = elementFor(id);
+      var el = shownAs(id);
       var rect = el && el.getBoundingClientRect();
       if (!rect || isHidden(rect)) { tile.style.display = 'none'; return; }
       els.push({ tile: tile, el: el, rect: rect, second: second });
@@ -440,7 +484,7 @@
   var NOTCH_END = 12;   // the notch stays this far from the box's corners
 
   // The box is 320px wide and its fields grow to 240px, until you drag the grip in its corner:
-  // across for width, down for field height. Content then holds that height even when short.
+  // across for width, down for field height. The directive then holds that height even when short.
   // The dragged size holds for every box, across reloads; a double-click on the grip goes back.
   var BOX_WIDTH = 320, FIELD_MAX = 240;
   var SIZE_KEY = 'hrv-box-size';
@@ -511,8 +555,8 @@
   }
 
   function positionBox() {
-    if (!box) return;
-    var el = elementFor(boxId);
+    if (!box || boxTucked) return;
+    var el = shownAs(boxId);
     if (!el) return;
     var r = el.getBoundingClientRect();
     if (isHidden(r)) return;
@@ -565,7 +609,8 @@
     positionMarkers();
     positionNotices();
     positionBox();
-    positionCrop(selectedCrop, box ? elementFor(boxId) : null);
+    positionEditing();
+    positionCrop(selectedCrop, box ? shownAs(boxId) : null);
     positionHover();
   }
 
@@ -579,7 +624,8 @@
   }
 
   // Make the marker match the thread: a pencil, or a bubble for a new reply.
-  // A marker added or removed can move the others.
+  // A marker added or removed can move the others. In edit mode a click on one is ⌘\ on its
+  // element: directive mode, its box in sight, focus in the directive.
   function syncMarker(id) {
     if (hasThread(id)) {
       var marker = markers[id];
@@ -587,11 +633,15 @@
         marker = document.createElement('div');
         marker.className = 'hrv-marker';
         marker.setAttribute('data-for', id);
+        // Focus stays where it is until the click: an image's or a label's field saves and goes
+        // as the box shows, not as a click away.
+        marker.addEventListener('mousedown', function (e) { e.preventDefault(); });
         marker.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopPropagation();
           hideTip();
           current = id;
+          if (!directing) setDirecting(true);
           openBox(id);
         });
         marker.addEventListener('mouseenter', function () { showTip(id); });
@@ -602,7 +652,8 @@
       var fresh = isNewReply(id), working = isWorking(id);
       marker.classList.toggle('hrv-answered', fresh);
       marker.classList.toggle('hrv-working', working);
-      marker.setAttribute('aria-label', (fresh ? 'New reply: ' : working ? 'Agent working on: ' : '') + lastSaid(id).text);
+      var said = lastSaid(id);
+      marker.setAttribute('aria-label', said ? (fresh ? 'New reply: ' : working ? 'Agent working on: ' : '') + said.text : 'Directive');
     } else if (markers[id]) {
       markers[id].remove();
       delete markers[id];
@@ -618,7 +669,8 @@
 
   // Bottom right of the window. It counts the directives, steps through them in document order,
   // and holds a save error or the stale-file warning. Rows below it count new replies and
-  // changes (the notices). Its icon and count switch review mode.
+  // changes (the notices). It names the mode, then the key that switches it and the mode it
+  // goes to, "⌘\ directive mode"; a click on its first row switches it, as ⌘\ and m do. A click on a row below goes to that row's first.
   var current = null;       // id of the element last stepped to or clicked
   var problem = null;       // the save error or stale warning the docket shows, if any
   var flashTimer = null;
@@ -630,15 +682,28 @@
   var docketMain = document.createElement('div');
   docketMain.className = 'hrv-docket-main';
   var docketCount = document.createElement('span');
+  docketCount.className = 'hrv-count';
+  var docketMode = document.createElement('span');
+  docketMode.className = 'hrv-mode';
   docketMain.appendChild(icon());
   docketMain.appendChild(docketCount);
-  docketMain.addEventListener('click', function () { setReviewing(!reviewing); });
+  docketMain.appendChild(docketMode);
+  // The key that switches, and the mode it goes to, as the editing tag's key says where it goes.
+  var docketModeKey = button();
+  docketModeKey.className = 'hrv-btn hrv-quiet hrv-switch hrv-mode-key';
+  docketModeKey.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  docketModeKey.addEventListener('click', function (e) {
+    e.stopPropagation();
+    setDirecting(!directing);
+  });
+  docketMain.appendChild(docketModeKey);
+  docketMain.addEventListener('click', function () { setDirecting(!directing); });
   docket.appendChild(docketMsg);
   docket.appendChild(docketMain);
   docket.appendChild(stepButton('↑', 'Previous directive (⌥↑)', -1));
   docket.appendChild(stepButton('↓', 'Next directive (⌥↓)', 1));
   // The second row counts new replies, threads where the agent spoke last, and steps through
-  // them. It shows only when there is one.
+  // them. A click on it goes to the first. It shows only when there is one.
   var repliesMain = document.createElement('div');
   repliesMain.className = 'hrv-docket-main hrv-row2';
   var replyIcon = document.createElement('span');
@@ -646,12 +711,16 @@
   var repliesCount = document.createElement('span');
   repliesMain.appendChild(replyIcon);
   repliesMain.appendChild(repliesCount);
-  repliesMain.addEventListener('click', function () { setReviewing(!reviewing); });
+  repliesMain.title = 'First new reply';
+  repliesMain.addEventListener('click', function () {
+    current = null;
+    step(1, isNewReply);
+  });
   docket.appendChild(repliesMain);
   docket.appendChild(stepButton('↑', 'Previous new reply', -1, isNewReply)).classList.add('hrv-row2');
   docket.appendChild(stepButton('↓', 'Next new reply', 1, isNewReply)).classList.add('hrv-row2');
   // The third row counts the notices, content changed since you last saw it, steps through
-  // them, and acks them all with its check. It shows only when there is one.
+  // them, goes to the first on a click, and acks them all with its check. It shows only when there is one.
   var changesMain = document.createElement('div');
   changesMain.className = 'hrv-docket-main hrv-row3';
   var changesIcon = document.createElement('span');
@@ -667,7 +736,8 @@
   changesMain.appendChild(changesIcon);
   changesMain.appendChild(changesCount);
   changesMain.appendChild(seenAll);
-  changesMain.addEventListener('click', function () { setReviewing(!reviewing); });
+  changesMain.title = 'First change (c)';
+  changesMain.addEventListener('click', firstChange);
   docket.appendChild(changesMain);
   docket.appendChild(stepButton('↑', 'Previous change', -1, null, noticeElements)).classList.add('hrv-row3');
   docket.appendChild(stepButton('↓', 'Next change', 1, null, noticeElements)).classList.add('hrv-row3');
@@ -692,16 +762,18 @@
 
   function updateDocket() {
     var n = directiveCount(), r = newReplyCount(), c = noticeElements().length;
-    docketCount.textContent = n + (n === 1 ? ' directive' : ' directives') + (reviewing ? '' : ' · review off');
+    docketCount.textContent = n + (n === 1 ? ' directive' : ' directives');
+    docketMode.textContent = directing ? DIRECTIVE_MODE : EDIT_MODE;
+    docketModeKey.textContent = modeKey() + ' ' + (directing ? EDIT_MODE : DIRECTIVE_MODE);
     repliesCount.textContent = r + (r === 1 ? ' new reply' : ' new replies');
     changesCount.textContent = c + (c === 1 ? ' change' : ' changes');
     docketMsg.textContent = problem || '';
-    docketMain.title = repliesMain.title = changesMain.title = reviewing
-      ? 'Review mode: click to hide the marks and read the page'
-      : 'Review mode is off: click to leave directives again';
+    docketMain.title = directing
+      ? 'Directive mode: a click leaves a directive. Click, ' + modeKey() + ', or m, for edit mode'
+      : 'Edit mode: a click edits. Click, ' + modeKey() + ', or m, for directive mode';
     docket.className = 'hrv-docket' + (n === 0 ? ' hrv-none' : '') + (r > 0 || c > 0 ? ' hrv-stacked' : '') +
       (r > 0 ? ' hrv-replying' : '') + (c > 0 ? ' hrv-changing' : '') +
-      (reviewing ? '' : ' hrv-off') + (problem ? ' hrv-error' : '') + (arrived ? ' hrv-arrived' : '');
+      (directing ? ' hrv-directing' : '') + (problem ? ' hrv-error' : '') + (arrived ? ' hrv-arrived' : '');
   }
 
   // A reply just came: the docket takes a green ring for 2 s, since its element may be off screen.
@@ -747,7 +819,7 @@
     var els = [];
     for (var id in markers) {
       var el = elementFor(id);
-      if (el && (!only || only(id))) els.push(el);
+      if (el && hasThread(id) && (!only || only(id))) els.push(el);
     }
     return els.sort(function (a, b) { return follows(a, b) ? -1 : 1; });
   }
@@ -800,22 +872,86 @@
     }, 2000);
   }
 
-  // Review mode off reads the page clean: no marks, no copy cursor, clicks go to the page.
-  // The cursor rule is the one place this reaches the page: an attribute on the html element.
-  function setReviewing(on) {
-    reviewing = on;
-    if (!on) closeBox('review off');
-    if (on) document.documentElement.removeAttribute('data-hrv-review');
-    else document.documentElement.setAttribute('data-hrv-review', 'off');
-    layer.classList.toggle('hrv-reading', !on);
-    positionHover();
+  // Switch between edit mode and directive mode. The open box stays open on its element, the
+  // same box session, so the directive in it and the edits made stay one Done. To directive
+  // mode: the element leaves its editing state, its last edit saved, and the box shows beside
+  // it, focus in the directive. To edit mode: the element goes into its editing state, as a
+  // click would put it, and the box tucks out of sight; an element with no editing state
+  // keeps its box in sight. The cursor rule is the one place the mode reaches the page: an
+  // attribute on the html element.
+  var EDIT_MODE = 'edit mode', DIRECTIVE_MODE = 'directive mode';
+  // ⌘\ (Ctrl+\ off a Mac) switches the mode from anywhere, typing or not; m does outside a text field.
+  function modeKey() { return MAC ? '⌘\\' : 'Ctrl+\\'; }
+  function setDirecting(on) {
+    directing = on;
+    document.documentElement.setAttribute('data-hrv-mode', on ? 'directive' : 'edit');
+    if (box) {
+      if (on) toDirecting();
+      else toEditing();
+    }
     updateDocket();
   }
 
-  // ⌥↓ and ⌥↑ step, unless the reader is typing somewhere. Review off, they go to the page,
-  // as the docket's arrows hide: there are no marks to step to.
+  function toDirecting() {
+    if (ask) ask.commit();   // an image's or a label's field saves and goes
+    if (inPage) leavePage();
+    if (saveTimer) saveNow();   // the last edit goes out as the element leaves its editing state
+    seatText();
+    if (boxTucked) {
+      boxTucked = false;
+      box.classList.remove('hrv-tucked');
+      syncMarker(boxId);
+    }
+    var el = elementFor(boxId), r = el && el.getBoundingClientRect();
+    if (r && (r.bottom < 0 || r.top > window.innerHeight)) scrollToShow(el);
+    positionBox();
+    var ta = box.querySelector('textarea.hrv-directive');
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    schedulePosition();
+  }
+
+  function toEditing() {
+    var id = boxId;
+    var editable = isTextScope(id) || isImage(id) || isLabel(id) || canGoInPage(id);
+    if (!editable) return;
+    boxTucked = true;
+    box.classList.add('hrv-tucked');
+    syncMarker(id);
+    seatText();
+    if (textEl) caretAtEnd(textEl);
+    else if (isImage(id)) askImage();
+    else if (isLabel(id)) askLabel();
+    else switchPlace();
+    schedulePosition();
+  }
+
+  function isModeKey(e) {
+    return e.key === '\\' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
+  }
+
+  // ⌘\ in capture, so it reaches here from the box, the markdown field, and an image's or a
+  // label's field, which keep their keys from the page.
   document.addEventListener('keydown', function (e) {
-    if (!reviewing || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    if (!isModeKey(e) || e.isComposing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDirecting(!directing);
+  }, true);
+
+  // m switches the mode, unless you're typing somewhere or hold a modifier: a page key, as c and
+  // d are.
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'm' || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.isComposing) return;
+    var t = e.target;
+    if (t instanceof Element && (t.isContentEditable || t.closest('input, textarea, select'))) return;
+    e.preventDefault();
+    setDirecting(!directing);
+  });
+
+  // ⌥↓ and ⌥↑ step, unless the reader is typing somewhere.
+  document.addEventListener('keydown', function (e) {
+    if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     var t = e.target;
     if (t instanceof Element && (t.isContentEditable || t.closest('input, textarea, select'))) return;
@@ -823,27 +959,32 @@
     step(e.key === 'ArrowDown' ? 1 : -1);
   });
 
-  // Flipping through changes: a click on the changes row's arrows, or c, starts it. Then ↓ and n
+  // Flipping through changes: a click on the changes row or its arrows, or c, starts it. Then ↓ and n
   // go to the next change, ↑ and p to the previous, space takes the mark off, and Enter takes it
   // off and goes to the next. Escape, a click anywhere else, or no changes left ends it, and the
   // page has its keys back. With no box open, c starts at the first change and d steps to the
   // next directive. None of these with a modifier held, or while you type in the page.
   var flipping = false;
   document.addEventListener('click', function (e) {
-    if (!(e.target instanceof Element && e.target.closest('.hrv-step.hrv-row3'))) flipping = false;
+    if (!(e.target instanceof Element && e.target.closest('.hrv-row3'))) flipping = false;
   }, true);
 
+  // c, or a click on the changes row: the first change, and flipping starts.
+  function firstChange() {
+    flipping = true;
+    current = null;
+    step(1, null, noticeElements);
+  }
+
   document.addEventListener('keydown', function (e) {
-    if (!reviewing || box || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    if (box || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     var t = e.target;
     if (t instanceof Element && (t.isContentEditable || t.closest('input, textarea, select'))) return;
     var changes = noticeElements().length > 0;
     if (!changes) flipping = false;
     var key = e.key;
     if (key === 'c' && changes) {
-      flipping = true;
-      current = null;
-      step(1, null, noticeElements);
+      firstChange();
     } else if (key === 'd' && directiveCount() > 0) {
       flipping = false;
       step(1);
@@ -935,7 +1076,7 @@
 
   // The docket counts open threads: a directive, or turns the agent answered.
   function directiveCount() {
-    return Object.keys(markers).length;
+    return Object.keys(markers).filter(hasThread).length;
   }
 
   // Mark a change to send. A change already waiting sends the latest value, once. Each change
@@ -966,7 +1107,8 @@
       a['hrv.html.before'] = capped(el.outerHTML);
       a['hrv.html.before.length'] = el.outerHTML.length;
     }
-    if (change.kind === 'resolve' || change.kind === 'field') return span;
+    if (change.kind === 'html' || change.kind === 'attributes') a['hrv.directive'] = capped(savedDirectives[change.id] || '');
+    if (change.kind === 'resolve' || change.kind === 'field' || change.kind === 'html' || change.kind === 'attributes') return span;
     var markdown = change.kind === 'markdown';
     if (markdown) a['hrv.reverted'] = !!change.reverted;
     var before = (markdown ? markdowns[change.id] : savedDirectives[change.id]) || '';
@@ -988,12 +1130,14 @@
     var body = { id: change.id, base: bases[change.id] || '' };
     if (change.kind === 'resolve') body.resolve = true;
     else if (change.kind === 'field') body.field = fieldValue(elementFor(change.id));
+    else if (change.kind === 'html') body.html = htmls[change.id];
+    else if (change.kind === 'attributes') body.attributes = attrs[change.id];
     else body[change.kind] = change.kind === 'markdown' ? edits[change.id] : (directives[change.id] || '');
     if (change.kind === 'directive') {
       body.replies = repliesSeen(change.id);
       body.ancestors = ancestorIds(change.id);
     }
-    if (change.session && (change.kind === 'directive' || change.kind === 'markdown')) body.session = change.session;
+    if (change.session && /^(directive|markdown|html|attributes)$/.test(change.kind)) body.session = change.session;
     var spill = spills[change.id];
     if (change.kind === 'markdown' && spill && spill.session === change.session) body.spill = spill.ids;
     return body;
@@ -1021,6 +1165,7 @@
   function applyScope(id, data, session, sent) {
     var el = elementFor(id);
     var focused = el && el.contains(document.activeElement);
+    delete heldHtml[id];   // what this answer holds is newer
     if (el) replaceRun([el].concat((sent || []).map(elementFor).filter(Boolean)), fragmentFor(el, data.html));
     for (var k in data.markdowns) markdowns[k] = data.markdowns[k];
     if (data.id && data.id !== id) moveId(id, data.id);
@@ -1036,11 +1181,30 @@
     }
     if (box && !elementFor(boxId)) dropBox();
     else if (box) {
+      seatInPage();   // the field in the page stands in for the new element too
+      seatText();     // and the text in place is the new element's
       box.querySelector('.hrv-what').textContent = describe(elementFor(boxId));
       box.hrvSyncActions();   // a scope that moved to a new ID has no commit to revert to
+      syncBar();
     }
     updateDocket();
     schedulePosition();
+  }
+
+  // An html save answers as a markdown save does, but the page you type in can't change under
+  // the caret: while its text is in place, the answer waits (heldHtml), and the page takes it
+  // when the text leaves place (seatText). The markdown comes now, and the markdown field
+  // follows the page until you type in the field.
+  function tookHtml(id, data) {
+    for (var k in data.markdowns) markdowns[k] = data.markdowns[k];
+    heldHtml[id] = data;
+    var c = box && boxId === id && box.hrvContent;
+    if (c && !fieldTyped && typeof markdowns[id] === 'string') {
+      c.field.value = markdowns[id];
+      fit(c.field);
+      box.hrvSyncActions();
+    }
+    takeHeld();
   }
 
   // The fragment goes where the first of the elements was; they and everything between them go.
@@ -1076,12 +1240,16 @@
     if (threads[from] && !threads[to]) threads[to] = threads[from];
     delete directives[from];
     delete threads[from];
+    if (boxId === from) boxId = to;
     syncMarker(from);
     syncMarker(to);
     if (from in edits) edits[to] = edits[from];
     delete edits[from];
+    if (from in htmls) htmls[to] = htmls[from];
+    delete htmls[from];
+    if (from in attrs) attrs[to] = attrs[from];
+    delete attrs[from];
     unsent.forEach(function (c) { if (c.id === from) c.id = to; });
-    if (boxId === from) boxId = to;
     if (current === from) current = to;
   }
 
@@ -1134,6 +1302,7 @@
       if (change.kind === 'directive' && data.from) landedOn(change.id, data);
       if (change.kind === 'resolve') savedDirectives[change.id] = '';
       if (change.kind === 'markdown') applyScope(change.id, data, change.session, body.spill);
+      if (change.kind === 'html' || change.kind === 'attributes') tookHtml(change.id, data);
       if (data.notices) syncNotices(data.notices);
       if (change.span && typeof data.html === 'string') {
         change.span.attributes['hrv.html.after'] = capped(data.html);
@@ -1178,10 +1347,11 @@
       return;
     }
     boxRefused = boxRefused || {};
-    boxRefused[change.kind] = change.kind === 'markdown'
+    var content = /^(markdown|html|attributes)$/.test(change.kind);
+    boxRefused[content ? 'markdown' : change.kind] = content
       ? 'this changed while your box was open, so your content edit didn\'t save: copy it, then close the box to see the change'
       : 'this element is gone, and every one around it: your directive didn\'t save. Copy it, then reload';
-    unsent = unsent.filter(function (c) { return !(c.kind === change.kind && c.id === change.id); });
+    unsent = unsent.filter(function (c) { return !(c.id === change.id && (c.kind === change.kind || (content && /^(markdown|html|attributes)$/.test(c.kind)))); });
     boxStatus('not saved');
     showProblem(notice(), true);
   }
@@ -1378,6 +1548,11 @@
       plans.push({ el: el, root: root });
     });
     plans.forEach(function (p) { swapOne(p.el, p.root, kept); });
+    if (plans.length) {
+      seatInPage();
+      seatText();
+      syncBar();
+    }
     // A page that lost track keeps its bases, so no save lands on content it doesn't show.
     var stale = keepBasesOf(held);
     for (var h in stale) heldBases[h] = true;
@@ -1450,9 +1625,10 @@
   }
 
   // The tab's element a against the file's b. A tabindex the tab lent for focus (returnFocus)
-  // isn't the file's.
+  // isn't the file's, nor is the contenteditable of text in place.
   function sameElement(a, b) {
     var lent = a === document.activeElement && a.getAttribute('tabindex') === '-1' && !b.hasAttribute('tabindex') ? 1 : 0;
+    if (a === textEl && !b.hasAttribute('contenteditable')) lent++;
     if (a.localName !== b.localName || a.attributes.length - lent !== b.attributes.length) return false;
     for (var i = 0; i < b.attributes.length; i++) {
       if (a.getAttribute(b.attributes[i].name) !== b.attributes[i].value) return false;
@@ -1554,6 +1730,14 @@
   // Clear's hotkey: Option-Command-Backspace (Ctrl+Alt+Backspace elsewhere). In a textarea,
   // ⌘⌫ and ⌥⌫ delete text, and the browser takes ⌘⇧⌫; nothing claims this one.
   var CLEAR_KEY = MAC ? '⌥⌘⌫' : 'Ctrl+Alt+Backspace';
+  // ⌘/ (Ctrl+/ elsewhere) switches a scope between its text in place and its markdown in the page.
+  var PLACE_KEY = MAC ? '⌘/' : 'Ctrl+/';
+  var TEXT = 'Text', MARKDOWN = 'Markdown';
+  // Stepping the box out to the scope that holds its element, and back in: ⌘> and ⌘<, which go
+  // the way the bar's › points (Ctrl+> and Ctrl+< elsewhere). Chrome on a Mac takes ⌥⌘↑ and
+  // ⌥⌘↓ to cycle focus through its toolbars, and ⌘, for its settings; neither Chrome's nor
+  // macOS's shortcut lists name ⌘< or ⌘>.
+  var UP_KEY = MAC ? '⌘>' : 'Ctrl+>', DOWN_KEY = MAC ? '⌘<' : 'Ctrl+<';
   var statusTimer = null;
 
   // The box footer's words: the hint, or the save status while one is current.
@@ -1592,6 +1776,7 @@
   // done span, and a close while a save is going is an event on that save's span too.
   function closeBox(by) {
     if (!box) return;
+    if (ask) ask.commit();   // what the image's or label's field holds saves before Done
     var id = boxId;
     var ta = box.querySelector('textarea.hrv-directive');
     setDirective(boxId, joinTurn(boxSent, ta.value));
@@ -1637,13 +1822,1004 @@
   // Close the box without committing: its element is gone, and its directive with it.
   function dropBox() {
     clearTimeout(statusTimer);
+    if (inPage) leavePage();
+    dropAsk();
+    var id = boxId, tucked = boxTucked;
+    box.hrvEditing.remove();
     box.remove();
     box = null;
     boxId = null;
+    boxTucked = false;
     boxOpened = null;
     boxSent = '';
+    if (tucked) syncMarker(id);
+    seatText();
     positionCrop(selectedCrop, null);
     positionHover();
+  }
+
+  // ---- markdown in the page ----
+  // A scope's markdown edits in the page, where its element sits: ⌘/, or the key on the editing
+  // tag, puts the open box's markdown field there. The element hides, and the field takes its
+  // place, its size, and its font, and grows with the text. The box holds no field for it: out
+  // of the page, the field is out of the document, and follows the text edited in place. ⌘/
+  // again brings a text scope's text back in place, and the edit goes on; a scope that holds
+  // blocks edits as markdown alone, so ⌘/ leaves it. Escape, ⌘↵, or a click away ends the
+  // edit, and the element shows again, as the last save's answer made it. One editable scope
+  // at a time: the rest of the page doesn't change. A row holds cells alone, so a cell's field
+  // sits in a stand-in cell of the same tag and class, and the row keeps its count of cells. An
+  // svg <text> can't hold the field: a label's text edits in a field over it (askLabel).
+  var inPage = false;       // the open box's markdown field is in the page
+  var standIn = null;       // the cell that holds the field in a row, while it stands in for a cell
+  var HIDDEN = 'data-hrv-in-markdown';   // on the element the field stands in for; client.css hides it
+
+  function isPlaceKey(e) {
+    return e.key === '/' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
+  }
+
+  // The editable scope's markdown can go in the page, and whether it switches there and back
+  // with its text in place. The rules are markdownInPage and switchesPlace in domain/scopes.mjs.
+  function canGoInPage(id) {
+    var el = elementFor(id);
+    return !!el && isScope(id) && !el.closest('svg') && !noRevise(el);
+  }
+
+  function isCell(el) {
+    return el.localName === 'td' || el.localName === 'th';
+  }
+
+  function canSwitch(id) {
+    return isTextScope(id) && canGoInPage(id);
+  }
+
+  // Where the box's element shows: the field, while it stands in for the element.
+  function shownAs(id) {
+    return inPage && id === boxId ? box.hrvContent.field : elementFor(id);
+  }
+
+  function switchPlace() {
+    if (!box || !box.hrvContent || directing) return;   // directive mode edits nothing
+    var field = box.hrvContent.field;
+    if (inPage) {
+      if (!isTextScope(boxId)) return;   // its blocks have no text to edit in place
+      leavePage();
+    } else {
+      var el = elementFor(boxId);
+      if (!canGoInPage(boxId)) return;
+      wearElement(field, el);
+      if (isCell(el)) {
+        standIn = document.createElement(el.localName);
+        ['class', 'style', 'colspan', 'rowspan'].forEach(function (a) {
+          if (el.hasAttribute(a)) standIn.setAttribute(a, el.getAttribute(a));
+        });
+        standIn.id = 'hrv-stand-in';   // the tool's own: a swap leaves it be (isTool)
+        // The table lays out its columns from its cells' content, and a field's isn't the
+        // cell's: the stand-in holds the cell's width, so the columns stay put.
+        standIn.style.setProperty('width', el.getBoundingClientRect().width + 'px');
+        standIn.style.setProperty('box-sizing', 'border-box');
+        standIn.appendChild(field);
+      }
+      field.id = 'hrv-in-page';
+      inPage = true;
+      seatInPage();
+    }
+    // The last edit goes out now, so the element, or the field that follows the text, shows it soon.
+    if (saveTimer) saveNow();
+    seatText();
+    fit(field);
+    box.hrvSyncActions();
+    if (textEl) caretAtEnd(textEl);
+    else {
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(field.value.length, field.value.length);
+    }
+    schedulePosition();
+  }
+
+  // The field takes the element's box and type: its width, its height as the least, its margins
+  // and padding, and its font, so the markdown sits where the text did. In a cell, the stand-in
+  // cell has no padding (client.css), and the field takes the cell's padding and fills it, so the
+  // text, the column, and the outline stay where they were with the text in place.
+  var WORN = ['font-family', 'font-size', 'font-style', 'font-weight', 'line-height', 'letter-spacing',
+    'color', 'text-align'];
+  var SPACED = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+    'padding-top', 'padding-right', 'padding-bottom', 'padding-left'];
+  function wearElement(field, el) {
+    var cs = getComputedStyle(el);
+    var cell = isCell(el);
+    WORN.concat(cell ? SPACED.slice(4) : SPACED).forEach(function (p) {
+      var v = cs.getPropertyValue(p);
+      if (v) field.style.setProperty(p, v);
+    });
+    var r = el.getBoundingClientRect();
+    var width = cell ? el.clientWidth : r.width, height = cell ? el.clientHeight : r.height;
+    var inline = /^inline/.test(cs.getPropertyValue('display') || '');
+    field.style.setProperty('display', inline ? 'inline-block' : 'block');
+    if (width) field.style.setProperty('width', (inline ? Math.max(width, 240) : width) + 'px');
+    if (height) field.style.setProperty('min-height', height + 'px');
+  }
+
+  // The field sits just before its element, in its stand-in cell for a cell, and the element
+  // hides. A save's answer and a swap put in a new element, or move nodes around the field; this
+  // puts it back.
+  function seatInPage() {
+    if (!inPage) return;
+    var field = box.hrvContent.field, el = elementFor(boxId);
+    if (!el) return;
+    var seat = standIn || field;
+    var typing = document.activeElement === field;
+    if (seat.nextSibling !== el) el.parentNode.insertBefore(seat, el);
+    el.setAttribute(HIDDEN, '');
+    if (typing && document.activeElement !== field) field.focus({ preventScroll: true });
+  }
+
+  // The field leaves the document, and the element shows again.
+  function leavePage() {
+    var c = box.hrvContent;
+    inPage = false;
+    c.field.removeAttribute('id');
+    c.field.removeAttribute('style');
+    c.field.remove();
+    if (standIn) standIn.remove();
+    standIn = null;
+    Array.prototype.forEach.call(document.querySelectorAll('[' + HIDDEN + ']'), function (el) {
+      el.removeAttribute(HIDDEN);
+    });
+  }
+
+  // ---- the editing tag ----
+  // The pencil the markers wear, then ⌘\: a click is ⌘\, directive mode with the box in sight.
+  // Focus stays in what you edit until the switch takes it, so a field's blur closes nothing.
+  function toDirectiveButton() {
+    var b = button();
+    b.className = 'hrv-btn hrv-quiet hrv-to-directive';
+    b.title = 'Leave a directive (' + modeKey() + ')';
+    b.appendChild(icon());
+    b.appendChild(document.createTextNode(modeKey()));
+    b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    b.addEventListener('click', function (e) {
+      e.stopPropagation();
+      setDirecting(true);
+    });
+    return b;
+  }
+
+  // The scope the open box is for wears a tag above its top-left corner: how you edit it,
+  // "Text" (in place, or an svg label's field) or "Markdown" (in the page), then the key that
+  // switches, "⌘/ markdown" or "⌘/ text", when it can, then the pencil and ⌘\, which leaves a
+  // directive: directive mode. A click on either key does what it does. Revert sits at its end,
+  // once the scope differs from its last commit. An image in its popover, which holds the
+  // pencil and ⌘\ itself, an svg <text> that can't hold the field, or any scope in directive
+  // mode, which edits nothing, shows no tag.
+  function editingTag() {
+    var tag = document.createElement('div');
+    tag.className = 'hrv-editing';
+    var mode = document.createElement('span');
+    mode.className = 'hrv-editing-mode';
+    var key = button();
+    key.className = 'hrv-btn hrv-quiet hrv-switch';
+    key.addEventListener('click', function (e) {
+      e.stopPropagation();
+      switchPlace();
+    });
+    var directive = toDirectiveButton();
+    var revertButton = button();
+    revertButton.className = 'hrv-btn hrv-quiet';
+    revertButton.textContent = 'Revert';
+    revertButton.title = 'Put back the content this had at the last commit';
+    revertButton.addEventListener('click', function (e) {
+      e.stopPropagation();
+      revertScope();
+    });
+    // Focus stays in what you edit: the text in place keeps its caret through a click here.
+    [key, revertButton].forEach(function (b) {
+      b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    });
+    tag.appendChild(mode);
+    tag.appendChild(key);
+    tag.appendChild(directive);
+    tag.appendChild(revertButton);
+    tag.hrvMode = mode;
+    tag.hrvKey = key;
+    tag.hrvRevert = revertButton;
+    return tag;
+  }
+
+  function syncEditing() {
+    var tag = box && box.hrvEditing;
+    if (!tag) return;
+    var c = box.hrvContent;
+    var label = !!ask && isLabel(boxId);
+    var mode = inPage ? MARKDOWN : textEl || label ? TEXT : '';
+    var switches = !!c && (inPage ? isTextScope(boxId) : !ask && canGoInPage(boxId));
+    tag.setAttribute('data-for', boxId);
+    tag.hidden = directing || (!mode && !switches);
+    tag.hrvMode.textContent = mode;
+    tag.hrvMode.hidden = !mode;
+    tag.hrvKey.hidden = !switches;
+    tag.hrvKey.textContent = PLACE_KEY + ' ' + (inPage ? 'text' : 'markdown');
+    tag.hrvKey.title = inPage ? 'Edit its text in place' : 'Edit its markdown in the page';
+    tag.hrvRevert.hidden = tag.hidden || !c || typeof committed[boxId] !== 'string' || c.field.value === committed[boxId];
+    schedulePosition();
+  }
+
+  // Put back the scope's markdown at its last commit. In the page, it types over the field, so
+  // ⌘Z takes it back; with the text in place, the field out of the document saves it, and the
+  // text shows it when the save answers.
+  function revertScope() {
+    if (!box || !box.hrvContent) return;
+    var field = box.hrvContent.field;
+    if (inPage) revert(field, boxId);
+    else {
+      setField(field, committed[boxId]);
+      markReverted(boxId);
+    }
+  }
+
+  // Above the scope's top-left corner, its left edge on the pencil's; right of the pencil when
+  // the pencil sits above the corner; below the scope at the top of the page.
+  function positionEditing() {
+    var tag = box && box.hrvEditing;
+    if (!tag || tag.hidden) return;
+    var el = shownAs(boxId);
+    var rect = el && el.getBoundingClientRect();
+    if (!rect || isHidden(rect)) { tag.style.display = 'none'; return; }
+    tag.style.display = '';
+    var o = layerOrigin();
+    var left = rect.left + window.scrollX, top = rect.top + window.scrollY;
+    var x = left - TILE >= 2 ? left - TILE : left + TILE / 2 + 2;
+    var y = top - tag.offsetHeight - 2;
+    if (y < 2) y = rect.bottom + window.scrollY + 2;
+    tag.style.left = x - o.x + 'px';
+    tag.style.top = y - o.y + 'px';
+  }
+
+  // ---- text in place ----
+  // With the box open on a text scope, its text edits where it sits: the element is
+  // contenteditable="plaintext-only", so the browser keeps the caret, selection, undo,
+  // spellcheck, and IME, pastes plain text, and leaves the inline markup alone. In edit mode the
+  // click opens the box tucked away and puts the caret where it landed (openBox's at); the
+  // tag's ✎ ⌘\ shows the box in directive mode. Directive mode edits nothing: the
+  // box shows, the directive takes focus, and the text stays as it was. A click in the text
+  // moves the caret, and the box stays. Each edit saves the element's inner HTML (an html PUT),
+  // which the server cleans (domain/html-edits.mjs). Enter adds no line, but in a pre. ⌘/ puts
+  // the markdown in the page in its place, as for any scope, and ⌘/ again brings the text back.
+  // Escape and ⌘↵ close the box. One element at a time: the rest of the page doesn't change.
+  var textEl = null;        // the element whose text is in place
+  var heldHtml = {};        // id -> the answer to an html save, for the page once its text leaves place
+  var fieldTyped = false;   // you typed in the markdown field since the text was edited in place
+
+  // The box's element is in place when it is a text scope and its markdown isn't in the page.
+  // An element that leaves place takes the answer its last save held.
+  function seatText() {
+    var want = box && !directing && !inPage && isTextScope(boxId) ? elementFor(boxId) : null;
+    if (textEl && textEl !== want) {
+      textEl.removeAttribute('contenteditable');
+      dropLinkAsk();
+    }
+    textEl = want;
+    if (want && want.getAttribute('contenteditable') !== 'plaintext-only') {
+      if (want.localName !== 'pre') collapseSpace(want);
+      want.setAttribute('contenteditable', 'plaintext-only');
+    }
+    takeHeld();
+    syncEditing();
+  }
+
+  // Chrome edits a plaintext-only element with white-space: pre-wrap, whatever the page says, so
+  // the line breaks and indents the formatter puts in a long paragraph would show. Its text
+  // takes the shape the page showed: each run of whitespace one space, none at its ends. The
+  // element looks the same, and the server trims a save's edges as it is.
+  function collapseSpace(el) {
+    var walker = document.createTreeWalker(el, 5);   // NodeFilter.SHOW_ELEMENT | SHOW_TEXT
+    var nodes = [];
+    for (var n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
+    // A line's start, or a space just shown, swallows the next space; text, an image, or any
+    // other element with a box of its own doesn't. An element that wraps text is neither.
+    var edge = function (node) {
+      return node.nodeType === 1 && node.localName === 'br' ? true : node.nodeType === 1 && !node.firstChild ? false : null;
+    };
+    var swallow = true;
+    nodes.forEach(function (node) {
+      var e = edge(node);
+      if (e !== null) { swallow = e; return; }
+      if (node.nodeType !== 3) return;
+      var data = node.data.replace(SPACE, ' ');
+      if (swallow && data.charAt(0) === ' ') data = data.slice(1);
+      if (data) swallow = data.charAt(data.length - 1) === ' ';
+      if (data !== node.data) node.data = data;
+    });
+    for (var i = nodes.length - 1; i >= 0; i--) {
+      var node = nodes[i], e2 = edge(node);
+      if (e2 === false) break;   // a space before an image at the end shows
+      if (e2 === true || node.nodeType !== 3 || !node.data) continue;
+      if (node.data.charAt(node.data.length - 1) === ' ') node.data = node.data.slice(0, -1);
+      break;
+    }
+  }
+
+  function takeHeld() {
+    for (var id in heldHtml) {
+      if ((textEl && textEl === elementFor(id)) || htmlPending(id)) continue;
+      var data = heldHtml[id];
+      delete heldHtml[id];
+      applyScope(id, data);
+    }
+  }
+
+  function htmlPending(id) {
+    return (inFlight && inFlight.kind === 'html' && inFlight.id === id) ||
+      unsent.some(function (c) { return c.kind === 'html' && c.id === id; });
+  }
+
+  function inText(node) {
+    return !!textEl && node instanceof Node && textEl.contains(node);
+  }
+
+  document.addEventListener('input', function (e) {
+    if (!inText(e.target)) return;
+    schedulePosition();
+    // Blank text is no save: to empty a scope, edit its markdown.
+    if (textEl.textContent.replace(SPACE, '').replace(/ /g, '') === '' && !textEl.querySelector('img')) return;
+    htmls[boxId] = textEl.innerHTML;
+    fieldTyped = false;
+    if (boxRefused && boxRefused.markdown) return boxStatus('not saved');
+    scheduleSave('html', boxId);
+  });
+
+  // plaintext-only gives Enter as insertLineBreak. A paragraph, heading, or item takes no new
+  // line for now; a pre takes a newline. Formatting is ours (markText): formatBold and
+  // formatItalic, should a browser send them, mark the text, and every other format* is refused.
+  document.addEventListener('beforeinput', function (e) {
+    if (!inText(e.target)) return;
+    if (/^format/.test(e.inputType)) {
+      e.preventDefault();
+      if (MARK_INPUTS[e.inputType]) markText(MARK_INPUTS[e.inputType]);
+      return;
+    }
+    if (textEl.localName === 'pre') return;
+    if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') e.preventDefault();
+  });
+
+  // ---- rich edits in place ----
+  // ⌘B and ⌘I mark the selected text strong or em; with it all marked so already, they take the
+  // mark off it. In a plaintext-only host Chrome formats nothing and sends no formatBold
+  // beforeinput, so the keys come here. The marks are made on a copy of the element; its new
+  // content goes in through execCommand('insertHTML'), so ⌘Z takes it back. insertHTML in a
+  // plaintext-only host inserts the text alone, so the host is contenteditable="true" for the
+  // call. With no execCommand (the test tab), the content is set and an input fires. The
+  // selection comes back on the text it marked.
+  var MARKS = { b: 'strong', i: 'em' };
+  var MARK_INPUTS = { formatBold: 'strong', formatItalic: 'em' };
+
+  function markKey(e) {
+    return (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && MARKS[e.key.toLowerCase()];
+  }
+
+  function markText(tag) {
+    editSelection(function (copy, start, end, texts, collapsed) {
+      var marked = function (t) { return !!markOf(t, tag, copy); };
+      if (collapsed) {
+        // A caret in a mark takes the mark off its whole run.
+        var around = markOf(start.before || start.parent, tag, copy);
+        if (!around) return false;
+        unwrap(around);
+        return true;
+      }
+      if (!texts.length) return false;
+      var words = texts.filter(function (t) { return /\S/.test(t.data); });
+      if (words.length && words.every(marked)) unmark(texts, tag, copy);
+      else texts.forEach(function (t) { if (!marked(t)) wrapIn(t, tag); });
+      mergeMarks(copy, tag);
+      return true;
+    });
+  }
+
+  // The selection in the text, where a field outside it can keep it: paths from the element.
+  function selectionIn() {
+    var sel = window.getSelection && window.getSelection();
+    if (!textEl || !sel || !sel.rangeCount) return null;
+    var r = sel.getRangeAt(0);
+    if (!inText(r.startContainer) || !inText(r.endContainer)) return null;
+    return { start: pathTo(r.startContainer, textEl), startOffset: r.startOffset,
+      end: pathTo(r.endContainer, textEl), endOffset: r.endOffset, collapsed: r.collapsed };
+  }
+
+  // An edit to the selected text, made on a copy of the element: edit(copy, start, end, texts,
+  // collapsed) gets the selection's ends, cut to the places before nodes, and the text nodes
+  // between, and says whether it changed anything. The copy's content goes in (putContent),
+  // and the selection comes back on the same texts. at: a selection kept (selectionIn).
+  function editSelection(edit, at) {
+    at = at || selectionIn();
+    if (!at) return;
+    var copy = textEl.cloneNode(true);
+    var startNode = nodeAt(copy, at.start), endNode = nodeAt(copy, at.end);
+    if (!startNode || !endNode) return;
+    var end = cut(endNode, at.endOffset);   // the end first: cutting it leaves the start's place as it was
+    var start = cut(startNode, at.startOffset);
+    var texts = textsBetween(copy, start, end);
+    if (!edit(copy, start, end, texts, at.collapsed)) return;
+    var first = texts[0] && pathTo(texts[0], copy), last = texts.length && pathTo(texts[texts.length - 1], copy);
+    putContent(copy.innerHTML);
+    if (first) selectTexts(nodeAt(textEl, first), nodeAt(textEl, last));
+  }
+
+  // ⌘K links the selected text: a field under the text asks for the address. Enter wraps the
+  // selection in <a href>; in a link already, the field holds its address, Enter changes it, and
+  // an empty one takes the link off. Escape, or a click away, leaves the text as it was. A link
+  // takes text from one parent: a selection across a mark's edge makes none.
+  var linkAsk = null;       // the field asking for a link's address, while it shows
+
+  function askLink() {
+    var at = selectionIn();
+    if (!at || at.collapsed) return;
+    var link = linkAround(at);
+    dropLinkAsk();
+    var holder = document.createElement('div');
+    holder.className = 'hrv-link-ask';
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.placeholder = 'Link to: https://… or page.html#id';
+    input.setAttribute('aria-label', 'Link address');
+    input.value = link ? link.getAttribute('href') || '' : '';
+    holder.appendChild(input);
+    var el = textEl;
+    var back = function () {
+      dropLinkAsk();
+      if (textEl !== el) return;
+      el.focus({ preventScroll: true });
+      var start = nodeAt(el, at.start), end = nodeAt(el, at.end);
+      if (!start || !end || !document.createRange) return;
+      var range = document.createRange();
+      range.setStart(start, at.startOffset);
+      range.setEnd(end, at.endOffset);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    };
+    input.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        back();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        var href = input.value.trim();
+        back();
+        if (textEl === el) linkText(href, at);
+      }
+    });
+    input.addEventListener('blur', function () { if (linkAsk === holder) dropLinkAsk(); });
+    layer.appendChild(holder);
+    linkAsk = holder;
+    var rect = el.getBoundingClientRect(), o = layerOrigin();
+    holder.style.left = rect.left + window.scrollX - o.x + 'px';
+    holder.style.top = rect.bottom + window.scrollY - o.y + 4 + 'px';
+    input.focus();
+  }
+
+  function dropLinkAsk() {
+    if (!linkAsk) return;
+    var was = linkAsk;
+    linkAsk = null;
+    was.remove();
+  }
+
+  // The link the kept selection sits in, both ends, in the text as it is.
+  function linkAround(at) {
+    var a = markOf(nodeAt(textEl, at.start), 'a', textEl);
+    return a && a === markOf(nodeAt(textEl, at.end), 'a', textEl) ? a : null;
+  }
+
+  function linkText(href, at) {
+    editSelection(function (copy, start, end, texts) {
+      var around = markOf(start.before || start.parent, 'a', copy);
+      if (around && around === markOf(end.before || end.parent, 'a', copy)) {
+        if (href) around.setAttribute('href', href);
+        else unwrap(around);
+        return true;
+      }
+      if (!href || !texts.length || start.parent !== end.parent) return false;
+      var a = copy.ownerDocument.createElement('a');
+      a.setAttribute('href', href);
+      start.parent.insertBefore(a, start.before);
+      while (a.nextSibling && a.nextSibling !== end.before) a.appendChild(a.nextSibling);
+      Array.prototype.slice.call(a.querySelectorAll('a')).forEach(unwrap);   // no link in a link
+      return true;
+    }, at);
+  }
+
+  // ⌘K in a link that is a text scope of its own: the field asks for the link's own address.
+  // Enter sets it (an attributes save); an empty one changes nothing, as the link is the scope.
+  function askHostLink() {
+    var el = textEl;
+    dropLinkAsk();
+    var holder = document.createElement('div');
+    holder.className = 'hrv-link-ask';
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.placeholder = 'Link to: https://… or page.html#id';
+    input.setAttribute('aria-label', 'Link address');
+    input.value = el.getAttribute('href') || '';
+    holder.appendChild(input);
+    var back = function () {
+      dropLinkAsk();
+      if (textEl === el) el.focus({ preventScroll: true });
+    };
+    input.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        back();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        var href = input.value.trim();
+        back();
+        if (textEl !== el || !href || href === el.getAttribute('href')) return;
+        el.setAttribute('href', href);
+        setAttributes(el.getAttribute('data-hrv'), { href: href });
+      }
+    });
+    input.addEventListener('blur', function () { if (linkAsk === holder) dropLinkAsk(); });
+    layer.appendChild(holder);
+    linkAsk = holder;
+    var rect = el.getBoundingClientRect(), o = layerOrigin();
+    holder.style.left = rect.left + window.scrollX - o.x + 'px';
+    holder.style.top = rect.bottom + window.scrollY - o.y + 4 + 'px';
+    input.focus();
+  }
+
+  // An attributes save: an image's alt and src, or a link's href. Changes waiting to go out
+  // join it.
+  function setAttributes(id, changed) {
+    var waiting = unsent.some(function (c) { return c.kind === 'attributes' && c.id === id; });
+    attrs[id] = waiting ? Object.assign(attrs[id] || {}, changed) : changed;
+    if (boxRefused && boxRefused.markdown) return boxStatus('not saved');
+    scheduleSave('attributes', id);
+  }
+
+  // ---- an image's attributes and an svg label's text ----
+  // In edit mode an image or an svg label edits in a field of its own as its box opens tucked.
+  // An image: a popover under it holds its alt and src. A label: a field laid over it at its
+  // drawn size, in its font, aligned as its text-anchor says, and the label hides under it, so
+  // you type into the drawing. Enter saves and closes the box, a click away saves and closes it
+  // too, and Escape closes it with the element as it was. ⌘\, or the ✎ ⌘\ on the label's tag or
+  // in the image's popover, saves what the field holds and shows the box. An image saves through the attributes PUT; a label through the html PUT,
+  // its text escaped, as text edited in place does.
+  var ask = null;           // {holder, commit}: the field an image or a label edits in, while it shows
+  var RELABEL = 'data-hrv-relabel';   // on the label a field lies over; client.css hides it
+
+  function dropAsk() {
+    if (!ask) return;
+    var was = ask;
+    ask = null;
+    was.holder.remove();
+    Array.prototype.forEach.call(document.querySelectorAll('[' + RELABEL + ']'), function (el) {
+      el.removeAttribute(RELABEL);
+    });
+    syncEditing();
+  }
+
+  // A field's keys stay away from the page. Focus leaving the holder for the page is a click away.
+  function askKeys(holder, input) {
+    input.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        dropAsk();
+        closeBox('key');
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        closeBox('key');
+      }
+    });
+    ['keyup', 'keypress'].forEach(function (type) {
+      input.addEventListener(type, function (e) { e.stopPropagation(); });
+    });
+    input.addEventListener('blur', function () {
+      setTimeout(function () {
+        if (ask && ask.holder === holder && !holder.contains(document.activeElement)) closeBox('click away');
+      }, 0);
+    });
+  }
+
+  var IMAGE_FIELDS = [['alt', 'Alt text', 'What the image shows'], ['src', 'Source', 'picture.png or https://…']];
+
+  function askImage() {
+    var el = elementFor(boxId);
+    dropAsk();
+    var holder = document.createElement('div');
+    holder.className = 'hrv-ask hrv-image-ask';
+    var inputs = {};
+    IMAGE_FIELDS.forEach(function (f) {
+      var row = document.createElement('label');
+      var name = document.createElement('span');
+      name.textContent = f[1];
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.name = f[0];
+      input.placeholder = f[2];
+      input.value = el.getAttribute(f[0]) || '';
+      row.appendChild(name);
+      row.appendChild(input);
+      holder.appendChild(row);
+      askKeys(holder, input);
+      inputs[f[0]] = input;
+    });
+    var foot = document.createElement('div');
+    foot.className = 'hrv-ask-foot';
+    foot.appendChild(toDirectiveButton());
+    holder.appendChild(foot);
+    ask = { holder: holder, commit: function () {
+      var id = boxId, img = elementFor(id), changed = {}, any = false;
+      dropAsk();
+      if (!img) return;
+      IMAGE_FIELDS.forEach(function (f) {
+        var n = f[0], v = n === 'src' ? inputs[n].value.trim() : inputs[n].value;
+        if ((n === 'src' && !v) || v === (img.getAttribute(n) || '')) return;
+        changed[n] = v;
+        any = true;
+      });
+      if (!any) return;
+      for (var n in changed) img.setAttribute(n, changed[n]);
+      setAttributes(id, changed);
+    } };
+    layer.appendChild(holder);
+    var rect = el.getBoundingClientRect(), o = layerOrigin();
+    holder.style.left = rect.left + window.scrollX - o.x + 'px';
+    holder.style.top = rect.bottom + window.scrollY - o.y + 4 + 'px';
+    inputs.alt.focus();
+    syncEditing();
+  }
+
+  function askLabel() {
+    var el = elementFor(boxId);
+    dropAsk();
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'hrv-ask hrv-label-ask';
+    input.setAttribute('aria-label', 'Label');
+    var was = el.textContent;
+    input.value = was;
+    ask = { holder: input, commit: function () {
+      var id = boxId, label = elementFor(id), text = input.value;
+      dropAsk();
+      if (!label || text === was || text.replace(SPACE, '') === '') return;
+      label.textContent = text;
+      htmls[id] = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      if (boxRefused && boxRefused.markdown) return boxStatus('not saved');
+      scheduleSave('html', id);
+    } };
+    askKeys(input, input);
+    input.addEventListener('input', function () { layOver(input, el); });
+    layer.appendChild(input);
+    layOver(input, el);
+    el.setAttribute(RELABEL, '');
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    syncEditing();
+  }
+
+  // The field takes the label's drawn type: its font at the size the drawing scales it to, and
+  // its fill. It grows from the label's anchor: start at the left, middle from the center, end
+  // at the right.
+  var measure = null;
+  function layOver(input, el) {
+    var cs = getComputedStyle(el), r = el.getBoundingClientRect(), o = layerOrigin();
+    var ctm = el.getScreenCTM ? el.getScreenCTM() : null;
+    var scale = ctm ? Math.sqrt(ctm.a * ctm.a + ctm.b * ctm.b) : 1;
+    var size = (parseFloat(cs.getPropertyValue('font-size')) || 16) * scale;
+    var font = [cs.getPropertyValue('font-style'), cs.getPropertyValue('font-weight'), size + 'px', cs.getPropertyValue('font-family') || 'sans-serif'].filter(Boolean).join(' ');
+    input.style.setProperty('font', font);
+    var fill = cs.getPropertyValue('fill');
+    if (/^(rgb|#)/.test(fill)) input.style.setProperty('color', fill);
+    if (!measure) measure = document.createElement('canvas');
+    var ctx = measure.getContext ? measure.getContext('2d') : null;
+    if (ctx) ctx.font = font;
+    var wide = ctx ? ctx.measureText(input.value).width : input.value.length * size * 0.6;
+    var width = Math.max(wide, size * 2) + size / 2;
+    var anchor = cs.getPropertyValue('text-anchor') || el.getAttribute('text-anchor') || 'start';
+    var x = anchor === 'middle' ? r.left + r.width / 2 - width / 2 : anchor === 'end' ? r.right - width : r.left;
+    input.style.setProperty('text-align', anchor === 'middle' ? 'center' : anchor === 'end' ? 'right' : 'left');
+    input.style.setProperty('width', width + 'px');
+    input.style.setProperty('height', Math.max(r.height, size) + 'px');
+    input.style.setProperty('left', x + window.scrollX - o.x + 'px');
+    input.style.setProperty('top', r.top + window.scrollY - o.y + 'px');
+  }
+
+  // The new content in place of the old, as one edit the browser's undo takes back.
+  function putContent(html) {
+    var sel = window.getSelection && window.getSelection();
+    var done = false;
+    if (sel && document.createRange) {
+      var all = document.createRange();
+      all.selectNodeContents(textEl);
+      sel.removeAllRanges();
+      sel.addRange(all);
+      textEl.setAttribute('contenteditable', 'true');
+      try { done = document.execCommand('insertHTML', false, html); } catch (err) { done = false; }
+      textEl.setAttribute('contenteditable', 'plaintext-only');
+    }
+    if (done) return;
+    textEl.innerHTML = html;
+    textEl.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function selectTexts(first, last) {
+    var sel = window.getSelection && window.getSelection();
+    if (!sel || !first || !last || first.nodeType !== 3 || last.nodeType !== 3) return;
+    var range = document.createRange();
+    range.setStart(first, 0);
+    range.setEnd(last, last.data.length);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function pathTo(node, root) {
+    var path = [];
+    for (var n = node; n && n !== root; n = n.parentNode) path.unshift(Array.prototype.indexOf.call(n.parentNode.childNodes, n));
+    return path;
+  }
+
+  function nodeAt(root, path) {
+    var n = root;
+    for (var i = 0; i < path.length && n; i++) n = n.childNodes[path[i]];
+    return n || null;
+  }
+
+  // A boundary as the place before a node: {parent, before}, before null at the parent's end.
+  // A text node cut in two at offset gives its second half the place.
+  function cut(node, offset) {
+    if (node.nodeType !== 3) return { parent: node, before: node.childNodes[offset] || null };
+    if (offset === 0) return { parent: node.parentNode, before: node };
+    if (offset >= node.data.length) return { parent: node.parentNode, before: node.nextSibling };
+    var tail = node.ownerDocument.createTextNode(node.data.slice(offset));
+    node.data = node.data.slice(0, offset);
+    node.parentNode.insertBefore(tail, node.nextSibling);
+    return { parent: node.parentNode, before: tail };
+  }
+
+  // The nodes of root in document order, each before what it holds.
+  function inOrder(root) {
+    var out = [];
+    (function walk(n) {
+      for (var c = n.firstChild; c; c = c.nextSibling) { out.push(c); walk(c); }
+    })(root);
+    return out;
+  }
+
+  // The text nodes from one boundary to the other.
+  function textsBetween(root, start, end) {
+    var nodes = inOrder(root);
+    var at = function (b) {
+      if (b.before) return nodes.indexOf(b.before);
+      var last = b.parent.lastChild ? inOrder(b.parent).pop() : b.parent;
+      return b.parent === root ? nodes.length : nodes.indexOf(last) + 1;
+    };
+    return nodes.slice(at(start), at(end)).filter(function (n) { return n.nodeType === 3 && n.data !== ''; });
+  }
+
+  // The mark around node, inside root: strong for b too, em for i.
+  function markOf(node, tag, root) {
+    for (var n = node; n && n !== root; n = n.parentNode) {
+      if (n.nodeType === 1 && (n.localName === tag || n.localName === (tag === 'strong' ? 'b' : 'i'))) return n;
+    }
+    return null;
+  }
+
+  function wrapIn(node, tag) {
+    var w = node.ownerDocument.createElement(tag);
+    node.parentNode.insertBefore(w, node);
+    w.appendChild(node);
+  }
+
+  function unwrap(el) {
+    while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
+    el.remove();
+  }
+
+  // Take the mark off texts. A mark whose texts sit right inside it splits around them, and
+  // keeps its ID on the part before; any other gives up its tag.
+  function unmark(texts, tag, root) {
+    var marks = [];
+    texts.forEach(function (t) { var m = markOf(t, tag, root); if (m && marks.indexOf(m) < 0) marks.push(m); });
+    marks.forEach(function (m) {
+      var mine = texts.filter(function (t) { return t.parentNode === m; });
+      var all = texts.filter(function (t) { return m.contains(t); });
+      if (mine.length !== all.length) return unwrap(m);
+      var firstIn = mine[0], lastIn = mine[mine.length - 1];
+      var after = m.cloneNode(false);
+      after.removeAttribute('data-hrv');
+      while (lastIn.nextSibling) after.appendChild(lastIn.nextSibling);
+      var middle = [];
+      for (var n = firstIn; n; n = n.nextSibling) middle.push(n);
+      var next = m.nextSibling;
+      middle.forEach(function (n) { m.parentNode.insertBefore(n, next); });
+      if (after.firstChild) m.parentNode.insertBefore(after, next);
+      if (!m.firstChild) m.remove();
+    });
+  }
+
+  // Marks side by side, with nothing between, become one, keeping the first's attributes.
+  function mergeMarks(root, tag) {
+    Array.prototype.slice.call(root.querySelectorAll(tag)).forEach(function (m) {
+      var prev = m.previousSibling;
+      if (!m.parentNode || !prev || prev.nodeType !== 1 || prev.localName !== tag) return;
+      while (m.firstChild) prev.appendChild(m.firstChild);
+      m.remove();
+    });
+  }
+
+  // Capture, so the page's own shortcuts don't hear keys typed in the text, as they don't hear
+  // the box's.
+  document.addEventListener('keydown', function (e) {
+    if (!inText(e.target)) return;
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
+      e.preventDefault();
+      closeBox('key');
+    } else if (isPlaceKey(e)) {
+      e.preventDefault();
+      switchPlace();
+    } else if (stepKey(e)) {
+      e.preventDefault();
+      stepScope(stepKey(e));
+    } else if (markKey(e)) {
+      e.preventDefault();
+      markText(markKey(e));
+    } else if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      if (textEl.localName === 'a') askHostLink();
+      else askLink();
+    } else if (e.key === 'Enter' && textEl.localName !== 'pre') {
+      e.preventDefault();
+    }
+  }, true);
+
+  // The caret where a click landed. The element was no text to edit as the button went down,
+  // so the browser put no caret: find the place under the point, or else the end.
+  function caretAt(el, at) {
+    var range = null;
+    if (document.caretPositionFromPoint) {
+      var pos = document.caretPositionFromPoint(at.x, at.y);
+      if (pos) {
+        range = document.createRange();
+        range.setStart(pos.offsetNode, pos.offset);
+      }
+    } else if (document.caretRangeFromPoint) {
+      range = document.caretRangeFromPoint(at.x, at.y);
+    }
+    if (!range || !el.contains(range.startContainer)) return caretAtEnd(el);
+    el.focus({ preventScroll: true });
+    range.collapse(true);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  // The caret at the end of the element's text, where focus lands when the text comes back.
+  function caretAtEnd(el) {
+    el.focus({ preventScroll: true });
+    var sel = window.getSelection && window.getSelection();
+    if (!sel || !document.createRange) return;
+    var range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  // ---- stepping up ----
+  // The box's bar names the element you hit, then each scope that holds it, out to the one
+  // under body; a table row is no scope, so it isn't there. A click on one, or ⌘> and ⌘<,
+  // moves the box to it: Done on the one you leave, a new box on the one you pick. The bar keeps
+  // what you hit, so you can step back in. A directive you write in the box goes with it; the
+  // directive its element had stays. With the markdown in the page, the new scope's markdown
+  // goes in the page too, where it can.
+  var boxHit = null;        // ID of the element the open box's bar starts from: the one you hit
+
+  // The step a key asks for: 1 out (⌘>), -1 back in (⌘<), 0 none. ⌘ with the key itself, or
+  // ⌘⇧ with the comma and period keys, where a layout gives the shifted key another name.
+  function stepKey(e) {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return 0;
+    if (e.key === '>' || (e.shiftKey && e.code === 'Period')) return 1;
+    if (e.key === '<' || (e.shiftKey && e.code === 'Comma')) return -1;
+    return 0;
+  }
+
+  // The scopes from el outward: el, then each element with an ID that holds it, short of body.
+  function scopesOut(el) {
+    var out = [];
+    for (var a = el; a && a.nodeType === 1 && a !== document.body && a !== document.documentElement; a = a.parentNode) {
+      if (a.hasAttribute('data-hrv') && a.localName !== 'tr') out.push(a);
+    }
+    return out;
+  }
+
+  // The bar's scopes. When a save took the element you hit away, the bar starts at the box's own.
+  function boxScopes() {
+    var at = elementFor(boxId), hit = elementFor(boxHit);
+    if (!hit || !at.contains(hit)) {
+      boxHit = boxId;
+      hit = at;
+    }
+    return scopesOut(hit);
+  }
+
+  // dir 1 steps out to the scope that holds this one, -1 back in toward what you hit.
+  function stepScope(dir) {
+    if (!box) return;
+    var scopes = boxScopes();
+    var to = scopes[scopes.indexOf(elementFor(boxId)) + dir];
+    if (to) moveBox(to.getAttribute('data-hrv'));
+  }
+
+  // What the directive field holds past what it opened with: what you wrote in this box.
+  function draftOf(ta) {
+    var start = box.hrvStart, now = ta.value;
+    if (now.length <= start.length || now.slice(0, start.length) !== start) return '';
+    var rest = now.slice(start.length).replace(/^[ \t]*\n/, '');
+    return rest.trim() ? rest : '';
+  }
+
+  // Type into a field as the box does: its input handler saves.
+  function setField(ta, text) {
+    ta.value = text;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function moveBox(toId) {
+    if (!box || toId === boxId || !elementFor(toId)) return;
+    var hit = boxHit, wasInPage = inPage;
+    var ta = box.querySelector('textarea.hrv-directive');
+    var draft = draftOf(ta);
+    if (draft) setField(ta, box.hrvStart);   // the element you leave keeps what it had
+    closeBox('step');
+    openBox(toId, hit);
+    if (!box) return;
+    if (draft) {
+      var next = box.querySelector('textarea.hrv-directive');
+      setField(next, joinTurn(next.value, draft));
+      next.setSelectionRange(next.value.length, next.value.length);
+    }
+    if (wasInPage) switchPlace();
+  }
+
+  // The bar, as the page stands now: hidden when nothing holds the box's element.
+  function syncBar() {
+    var bar = box && box.hrvBar;
+    if (!bar) return;
+    var scopes = boxScopes();
+    bar.textContent = '';
+    bar.hidden = scopes.length < 2;
+    scopes.forEach(function (el, i) {
+      if (i) {
+        var sep = document.createElement('span');
+        sep.className = 'hrv-up-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        sep.textContent = '›';
+        bar.appendChild(sep);
+      }
+      var id = el.getAttribute('data-hrv');
+      var b = button();
+      b.className = 'hrv-up-step';
+      b.setAttribute('data-for', id);
+      b.setAttribute('tabindex', '-1');   // the keys step; Tab stays on the fields
+      b.textContent = el.localName;
+      b.title = describe(el);
+      if (id === boxId) b.setAttribute('aria-current', 'true');
+      // The step takes the old box, and this button, out of the layer: a click handler that
+      // hears it after would take it for a click on the page.
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        moveBox(id);
+      });
+      bar.appendChild(b);
+    });
   }
 
   // Replace a field's text as if typed: it saves like typing, and the browser's undo takes it back.
@@ -1657,7 +2833,7 @@
     }
   }
 
-  // Empty the directive and leave the box open, so work in the Content field goes on.
+  // Empty the directive and leave the box open, so the edit goes on.
   function clearDirective(ta) {
     typeOver(ta, '');
   }
@@ -1710,15 +2886,22 @@
     closeBox('resolve');
   }
 
-  function openBox(id) {
+  // hit: the element the bar starts from, when it isn't the box's own (a step keeps it).
+  // tucked: edit mode's click on an editable scope. The box opens out of sight, its session
+  // running, and the scope is in its editing state: a text scope's text in place with the caret
+  // where the click landed (at, {x, y}), any other scope's markdown in the page. The scope's
+  // tag's ✎ ⌘\ shows the box, in directive mode. Otherwise focus goes to the directive.
+  // Open on the same element, a tucked box stays tucked, and the edit goes on.
+  function openBox(id, hit, at, tucked) {
     if (box && boxId === id) {
-      box.querySelector('textarea.hrv-directive').focus();
+      if (!boxTucked) box.querySelector('textarea.hrv-directive').focus();
       return;
     }
     closeBox('open other');
     var el = elementFor(id);
     if (!el) return;
     boxId = id;
+    boxHit = hit || id;
     boxSent = replying ? directives[id] || '' : '';
     boxOpened = { session: randomHex(8), directive: directives[id] || '' };
     box = document.createElement('div');
@@ -1736,18 +2919,21 @@
     head.appendChild(headIcon);
     head.appendChild(what);
     box.appendChild(head);
+    var bar = document.createElement('div');
+    bar.className = 'hrv-up';
+    bar.title = 'Move the box out to what holds this (' + UP_KEY + ', ' + DOWN_KEY + ' back)';
+    box.appendChild(bar);
+    box.hrvBar = bar;
 
-    // A scope gets a field for its markdown above the directive. The page shows each edit when
-    // the server answers the save; blank markdown is not applied. A save can give the scope a
-    // new ID, so the handlers read boxId, not id.
-    // Each field's action sits on its label's line and shows only when it has something to do:
-    // Revert when the content differs from the last commit, Clear when there is a directive.
+    // An editable scope's markdown field, which edits in the page (switchPlace); the box holds
+    // none. The page shows each edit when the server answers the save; blank markdown is not
+    // applied. A save can give the scope a new ID, so the handlers read boxId, not id.
+    // Clear sits on the directive's label line and shows only when there is a directive.
     var textArea = null;
-    var revertButton = null;
     if (isScope(id)) {
       textArea = document.createElement('textarea');
       textArea.className = 'hrv-text';
-      textArea.setAttribute('aria-label', 'Content');
+      textArea.setAttribute('aria-label', 'Markdown');
       textArea.value = markdowns[id];
       textArea.addEventListener('input', function () {
         fit(textArea);
@@ -1755,14 +2941,30 @@
         syncActions();
         if (textArea.value.replace(SPACE, '') === '') return;
         edits[boxId] = textArea.value;
+        fieldTyped = true;
         if (boxRefused && boxRefused.markdown) return boxStatus('not saved');
         scheduleSave('markdown', boxId);
       });
-      revertButton = fieldAction('Revert', 'Put back the content this had at the last commit', function () {
-        revert(textArea, boxId);
+      box.hrvContent = { field: textArea };
+      // The field is outside the box, so it takes the keys the box would: ⌘/ switches to the
+      // text in place, Escape and ⌘↵ end the edit. Its keys stay away from the page's shortcuts.
+      ['keydown', 'keyup', 'keypress'].forEach(function (type) {
+        textArea.addEventListener(type, function (e) {
+          if (!inPage) return;
+          e.stopPropagation();
+          if (type !== 'keydown') return;
+          if (isPlaceKey(e)) {
+            e.preventDefault();
+            switchPlace();
+          } else if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
+            e.preventDefault();
+            closeBox('key');
+          } else if (stepKey(e)) {
+            e.preventDefault();
+            stepScope(stepKey(e));
+          }
+        });
       });
-      box.appendChild(label('Content', revertButton));
-      box.appendChild(textArea);
     }
 
     // Once the agent has replied, the thread shows above your field, and what you type is your
@@ -1775,6 +2977,7 @@
     var ta = document.createElement('textarea');
     ta.className = 'hrv-directive';
     ta.value = boxSent ? '' : directives[id] || '';
+    box.hrvStart = ta.value;   // what the field opened with; past it is what you write here (draftOf)
     ta.addEventListener('input', function () {
       fit(ta);
       schedulePosition();
@@ -1795,17 +2998,26 @@
       } else if (e.key === 'Backspace' && e.altKey && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         clearDirective(ta);
+      } else if (isPlaceKey(e)) {
+        e.preventDefault();
+        switchPlace();
+      } else if (stepKey(e)) {
+        e.preventDefault();
+        stepScope(stepKey(e));
       } else {
         wrapTab(e);
       }
     });
 
     function syncActions() {
-      if (revertButton) revertButton.hidden = typeof committed[boxId] !== 'string' || textArea.value === committed[boxId];
       clearButton.hidden = ta.value.trim() === '';
+      syncEditing();
     }
     box.hrvSyncActions = syncActions;
+    box.hrvEditing = editingTag();
+    layer.appendChild(box.hrvEditing);
     syncActions();
+    syncBar();
 
     var hint = document.createElement('div');
     hint.className = 'hrv-hint';
@@ -1857,24 +3069,42 @@
     ['keydown', 'keyup', 'keypress'].forEach(function (type) {
       box.addEventListener(type, function (e) { e.stopPropagation(); });
     });
+    boxTucked = !!tucked;
+    if (boxTucked) box.classList.add('hrv-tucked');
     layer.appendChild(box);
     applyBoxSize();
     if (thread) thread.scrollTop = thread.scrollHeight;
     syncMarker(id);   // open, the marker is the pencil: you're writing
     // The box's height changes as its fields grow; placement measures it each time.
     if (window.ResizeObserver) new ResizeObserver(schedulePosition).observe(box);
+    fieldTyped = false;
+    seatText();
     positionBox();
     positionCrop(selectedCrop, el);
     positionHover();
+    if (boxTucked) {
+      if (textEl) return at ? caretAt(textEl, at) : caretAtEnd(textEl);
+      if (isImage(id)) return askImage();
+      if (isLabel(id)) return askLabel();
+      return switchPlace();
+    }
     ta.focus({ preventScroll: true });
     ta.setSelectionRange(ta.value.length, ta.value.length);
   }
 
-  function label(text, action) {
+  // A field's label line: its name, then its actions at the right.
+  function label(text) {
     var div = document.createElement('div');
     div.className = 'hrv-label';
     div.textContent = text;
-    if (action) div.appendChild(action);
+    var actions = Array.prototype.slice.call(arguments, 1);
+    if (actions.length === 1) div.appendChild(actions[0]);
+    else if (actions.length) {
+      var group = document.createElement('span');
+      group.className = 'hrv-actions';
+      actions.forEach(function (a) { group.appendChild(a); });
+      div.appendChild(group);
+    }
     return div;
   }
 
@@ -1895,11 +3125,11 @@
     return b;
   }
 
-  // Tab and Shift-Tab go round the box's fields and buttons in order, Revert, Content, Clear,
+  // Tab and Shift-Tab go round the box's fields and buttons in order, Clear,
   // Directive (You, in a thread), Resolve in a thread, Done, and wrap at the ends. Esc is the way out. A hidden action takes no stop.
   function wrapTab(e) {
     if (e.key !== 'Tab' || e.altKey || e.metaKey || e.ctrlKey) return;
-    var stops = Array.prototype.filter.call(box.querySelectorAll('textarea, button'), function (s) {
+    var stops = Array.prototype.filter.call(box.querySelectorAll('textarea, button:not([tabindex="-1"])'), function (s) {
       return !s.hidden;
     });
     var first = stops[0], last = stops[stops.length - 1];
@@ -1957,9 +3187,33 @@
     if (!inLayer(e.target)) e.preventDefault();
   });
 
+  // What a click on el edits in edit mode: the nearest text scope that holds it, so a link or a
+  // span in a paragraph puts the caret in the paragraph; else el, when it is an editable scope
+  // whose markdown can stand in the page. An image or an svg label is its own, in a paragraph or
+  // not: it edits in a field of its own (askImage, askLabel). Else nothing, and the click opens the box.
+  function editScope(el) {
+    var hit = el.getAttribute('data-hrv');
+    if (isImage(hit) || isLabel(hit)) return hit;
+    var out = scopesOut(el);
+    for (var i = 0; i < out.length; i++) {
+      var id = out[i].getAttribute('data-hrv');
+      if (isTextScope(id)) return id;
+    }
+    var own = el.getAttribute('data-hrv');
+    return canGoInPage(own) ? own : null;
+  }
+
   // Capture phase on document, so page handlers and link navigation lose.
   document.addEventListener('click', function (e) {
-    if (inLayer(e.target) || !reviewing || noRevise(e.target) || isField(e.target)) return;
+    if (inLayer(e.target) || noRevise(e.target) || isField(e.target)) return;
+    // A click in text in place puts the caret there: no box moves, and no link goes anywhere.
+    // An image there, in edit mode, opens its popover.
+    var image = !directing && e.target instanceof Element && e.target.localName === 'img' && isImage(e.target.getAttribute('data-hrv'));
+    if (inText(e.target) && !image) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     var place = placeInPage(e);
     if (place) {
       e.preventDefault();
@@ -1975,15 +3229,22 @@
     }
     e.preventDefault();
     e.stopPropagation();
-    current = el.getAttribute('data-hrv');
-    openBox(current);
+    var hit = el.getAttribute('data-hrv');
+    var edit = directing ? null : editScope(el);
+    current = edit || hit;
+    openBox(current, hit, { x: e.clientX, y: e.clientY }, !!edit);
   }, true);
+
+  // The scope rules this script holds a copy of, for the tab test that holds them to the
+  // domain's (client-scope-rules.test.mjs), until the server tells the tab.
+  layer.hrvRules = { editable: isScope, textScope: isTextScope, markdownInPage: canGoInPage, switchesPlace: canSwitch };
 
   // ---- start ----
 
   for (var id in directives) syncMarker(id);
   for (var t in threads) syncMarker(t);
   syncNotices(notices);
+  document.documentElement.setAttribute('data-hrv-mode', 'edit');
   updateDocket();
   listen();
 })();

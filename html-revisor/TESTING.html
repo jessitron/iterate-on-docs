@@ -48,7 +48,7 @@
     <section id="suite">
       <h2>The suite</h2>
       <p>
-        <code>npm test</code> is <code>node --test</code>. It runs each file under <code>test/</code> in its own process, several at once. No dependencies: deploy runs these tests inside iterate-on-docs, where <code>npm install</code> can't run. node --test runs every <code>.mjs</code> under <code>test/</code>, so each <code>-lib</code> file counts as one test.
+        <code>npm test</code> is <code>node --test</code>. It runs each file under <code>test/</code> in its own process, several at once. One dependency, for the browser files alone: <code>playwright-core</code>, a devDependency. Deploy runs these tests inside iterate-on-docs, where <code>npm install</code> can't run, so there the browser files skip, as they do on a machine with no Google Chrome. node --test runs every <code>.mjs</code> under <code>test/</code>, so each <code>-lib</code> file counts as one test.
       </p>
       <table>
         <thead>
@@ -136,10 +136,24 @@
             </td>
           </tr>
           <tr>
+            <td>Tab</td>
+            <td><code>client-scope-rules.test.mjs</code></td>
+            <td>
+              The client's copy of the scope rules (which scopes edit text in place, which put markdown in the page, which switch) answers as <code>domain/scopes.mjs</code> does, for every element with an ID on the fixtures and the frozen pages.
+            </td>
+          </tr>
+          <tr>
+            <td>Browser</td>
+            <td><code>browser-*.test.mjs</code></td>
+            <td>
+              <code>client.js</code> in installed Google Chrome, headless, through <code>playwright-core</code> (<code>browser-lib.mjs</code>): what a person sees. An element shows and is painted, its text fits on the lines it should, focus is where the next key goes, the page around an edit holds still. <a href="#tiers">Below.</a>
+            </td>
+          </tr>
+          <tr>
             <td>Round-trip</td>
             <td><code>roundtrip-pages.test.mjs</code></td>
             <td>
-              Round-trip and reconcile on every scope under 4 KB of this repo's frozen pages and the fixtures. <a href="#roundtrip">Below.</a>
+              Round-trip and reconcile on every editable scope of this repo's frozen pages and the fixtures. <a href="#roundtrip">Below.</a>
             </td>
           </tr>
           <tr>
@@ -187,10 +201,22 @@
         Every ship runs the suite three times: once by hand, once in <code>./deploy</code>, once in iterate-on-docs' <code>release</code>. Deploy and release both test the copied files in <code>iterate-on-docs/html-revisor/</code>, so a file deploy missed fails there. Deploy tests the copy before it commits it; release tests it again. Release's run catches a hand edit to the copy, or a release with no deploy in front of it.
       </p>
     </section>
+    <section id="tiers">
+      <h2>Domain, tab, or browser</h2>
+      <p>
+        A rule goes in the domain and its test in an example table, with no browser: which scopes are text scopes, whose markdown can go in the page, which switch (<code>scopes.test.mjs</code>). While <code>client.js</code> keeps a copy of a rule, a tab test holds the copy to the domain's answers on every element of real pages (<code>client-scope-rules.test.mjs</code>).
+      </p>
+      <p>
+        The tab (linkedom) tests what the client says and what reaches the file: the box, markers, docket, saves and their answers, the keys it takes. It has no layout, paint, focus, <code>contenteditable</code>, or <code>execCommand</code>, and <code>getBoundingClientRect</code> gives zeros, so it passed while the editing tag's key wrapped and clipped, and while a long paragraph doubled in height the moment its text went in place.
+      </p>
+      <p>
+        The browser tests only what needs a browser: geometry, paint, focus, Chrome's editing, and real keys. Each file launches Chrome once, and each test gets its own server on a copy of the fixtures and its own browser context. A failing test saves a screenshot to a temp directory and prints its path. The browser files run in <code>npm test</code>: they add about a second to it, and a bug that only a browser shows is the kind that reaches Jess.
+      </p>
+    </section>
     <section id="roundtrip">
       <h2>What the round-trip files check</h2>
       <p>
-        Each property runs over every scope under 4 KB of every page it's given: no examples, no picking. A scope of 4 KB or more has no Content field, so it has no markdown to test.
+        Each property runs over every editable scope of every page it's given: no examples, no picking. A scope of 4 KB or more isn't editable and has no Content field, so it has no markdown to test.
       </p>
       <div class="tiles">
         <div class="tile">
@@ -313,8 +339,33 @@
               Generated edit tests split in two, from 7.9 s. Live notice went from 3.8 s to 2.2 s, with no change to the suite.
             </td>
           </tr>
+          <tr>
+            <td>2026-11-30</td>
+            <td class="n">8.4 s</td>
+            <td>
+              The browser files came in. Without them, 6.9 s: the tests added since 2026-11-01. <a href="#browser-2026-11-30">Below.</a>
+            </td>
+          </tr>
         </tbody>
       </table>
+      <h3 id="browser-2026-11-30">2026-11-30: the browser files, and the scope-rules tab file</h3>
+      <div class="bars" role="img" aria-label="Wall time per browser file, run alone, on 2026-11-30">
+        <div><code>browser-in-page-saves.test.mjs</code></div>
+        <div class="bar"><span style="width: 15%"></span>3.0 s</div>
+        <div><code>browser-switching.test.mjs</code></div>
+        <div class="bar"><span style="width: 12.5%"></span>2.5 s</div>
+        <div><code>client-scope-rules.test.mjs</code></div>
+        <div class="bar"><span style="width: 11%"></span>2.2 s</div>
+        <div><code>browser-in-page-paths.test.mjs</code></div>
+        <div class="bar"><span style="width: 9%"></span>1.8 s</div>
+        <div><code>browser-editing-tag.test.mjs</code></div>
+        <div class="bar"><span style="width: 4%"></span>0.8 s</div>
+        <div><code>roundtrip-generated.test.mjs</code>, for scale</div>
+        <div class="bar"><span style="width: 21%"></span>4.2 s</div>
+      </div>
+      <p class="note">
+        Each file run alone on a 14-core Mac, Node 25.6, headless Google Chrome, startup included, median of three. The whole suite: 8.4 s wall with the browser files, 6.9 s without, median of five each. Launching Chrome costs about half a second a file. The paths file took 4.1 s until the two tests that wait on real saves moved to a file of their own.
+      </p>
       <h3>2026-11-01: each file alone</h3>
       <div class="bars" role="img" aria-label="Wall time per test file, run alone, on 2026-11-01">
         <div><code>roundtrip-generated.test.mjs</code></div>
