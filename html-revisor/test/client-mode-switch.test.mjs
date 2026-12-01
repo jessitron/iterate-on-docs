@@ -151,3 +151,73 @@ test('m and a click on the docket switch with a box open too, and keep it', () =
     assert.ok(tab.tucked(), 'and tucks again');
     tab.close();
   }));
+
+// Directive mode, the box open on an element: a click on that element, where no smaller scope
+// is, is ⌘\ there, with the caret where the click landed (browser-mode-switch.test.mjs).
+test('directive mode, the box on a paragraph: a click on it switches to edit mode there, one session', () =>
+  withServer(async (s) => {
+    const tab = await openTab(s, 'page.html');
+    tab.open('p');
+    tab.type('say more');
+    const p = tab.el('p');
+    tab.click(p);
+    assert.equal(tab.mode(), 'edit mode');
+    assert.equal(p.getAttribute(EDITABLE), 'plaintext-only', 'the text in place');
+    assert.ok(tab.document.activeElement === p, 'the caret in the text');
+    assert.ok(tab.tucked(), 'the box tucked');
+    assert.equal(tab.box(), null);
+    assert.equal(tab.field().value, 'say more', 'the directive stays');
+    assert.equal(tag(tab).hidden, false, 'the editing tag');
+    edit(tab, p, 'First paragraph, typed');
+    await until(() => s.read('page.html').includes('First paragraph, typed'));
+    tab.done();
+    await until(() => s.announcements().length === 1);
+    const said = JSON.stringify(s.announcements()[0]);
+    assert.match(said, /First paragraph, typed/, 'one Done carries the edit');
+    assert.match(said, /say more/, 'and the directive');
+    tab.close();
+  }));
+
+test('directive mode, the box on a list: a click on an item moves the box there in directive mode; a second click edits it', () =>
+  withServer(async (s) => {
+    const tab = await openTab(s, 'page.html');
+    tab.open('ul');
+    const li = tab.el('li');
+    tab.click(li);
+    assert.equal(tab.mode(), 'directive mode', 'the mode stays');
+    assert.match(tab.box().querySelector('.hrv-what').textContent, /^li/, 'the box on the item');
+    assert.equal(li.hasAttribute(EDITABLE), false, 'nothing edits');
+    tab.click(li);
+    assert.equal(tab.mode(), 'edit mode');
+    assert.equal(li.getAttribute(EDITABLE), 'plaintext-only');
+    assert.ok(tab.tucked());
+    tab.close();
+  }));
+
+test('directive mode, the box on a list: a click on the list itself puts its markdown in the page', () =>
+  withServer(async (s) => {
+    const tab = await openTab(s, 'page.html');
+    tab.open('ul');
+    tab.click(tab.el('ul'));
+    assert.equal(tab.mode(), 'edit mode');
+    assert.ok(inPage(tab), 'the list\'s markdown in the page');
+    assert.ok(tab.tucked());
+    tab.close();
+  }));
+
+test('directive mode: a click on the image its box is on opens its popover; on the hr its box is on, nothing changes', () =>
+  withServer(async (s) => {
+    s.write('mixed.html', '<p>x</p><p><img src="pic.svg" alt="pic"></p><hr><p>y</p>');
+    const tab = await openTab(s, 'mixed.html');
+    tab.open('img');
+    tab.click(tab.el('img'));
+    assert.equal(tab.mode(), 'edit mode');
+    assert.ok(tab.layer.querySelector('.hrv-image-ask'), 'the image\'s popover');
+    modeKey(tab);
+    tab.open('hr');
+    tab.click(tab.el('hr'));
+    assert.equal(tab.mode(), 'directive mode', 'the mode stays');
+    assert.ok(tab.box(), 'the box in sight');
+    assert.ok(tab.document.activeElement === tab.field(), 'focus in the directive');
+    tab.close();
+  }));

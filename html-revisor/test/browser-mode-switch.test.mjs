@@ -90,6 +90,60 @@ browserTest('directive mode: a click on a paragraph shows no tag and puts no tex
     assert.match(await look(page, '#hrv-layer .hrv-docket-main').then((d) => d.text), /directive mode⌘\\ edit mode$/, 'the docket names the mode, the key, and where it goes');
   }));
 
+// The middle of a word in the element's text, as a point on the screen.
+const wordAt = (page, id, word) => page.evaluate(([q, w]) => {
+  const el = document.querySelector(q);
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const i = n.data.indexOf(w);
+    if (i < 0) continue;
+    const r = document.createRange();
+    r.setStart(n, i);
+    r.setEnd(n, i + w.length);
+    const b = r.getBoundingClientRect();
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  }
+  return null;
+}, [sel(id), word]);
+
+browserTest('directive mode, the box on a paragraph: a click on a word in it edits there, the caret at the word, nothing moves', () =>
+  withBrowser(async ({ page, s }) => {
+    await open(page, s, 'switching.html', { mode: 'directive' });
+    const id = await idOf(page, 'p#long');
+    await clickId(page, id);
+    await page.waitForSelector(BOX);
+    await page.keyboard.type('a directive');
+    const before = await look(page, sel(id));
+    const at = await wordAt(page, id, 'formatter');
+    await page.mouse.click(at.x, at.y);
+    assert.equal(await mode(page), 'edit');
+    await until(async () => (await editable(page, id)) === 'plaintext-only');
+    assert.equal(await focused(page), sel(id), 'the caret in the text');
+    const c = await caret(page, id);
+    assert.ok(c && c.collapsed && /^\w* breaks it onto/.test(c.after), `the caret in the word clicked, not at the end: ${JSON.stringify(c)}`);
+    assert.equal(await page.locator(BOX).count(), 0, 'the box tucked');
+    assert.equal(await page.locator('#hrv-layer textarea.hrv-directive').inputValue(), 'a directive', 'the directive stays');
+    await page.waitForTimeout(50);   // the tag repositions on a frame
+    const [el, tagEl] = await look(page, [sel(id), '#hrv-layer .hrv-editing']);
+    assert.ok(tagEl && tagEl.visible, 'the editing tag');
+    assert.ok(Math.abs(el.rect.y - before.rect.y) <= 2, `the paragraph holds its place: ${before.rect.y} → ${el.rect.y}`);
+    assert.ok(Math.abs(el.rect.height - before.rect.height) <= 2, `and its size: ${before.rect.height} → ${el.rect.height}`);
+  }));
+
+browserTest('directive mode, no box open: a double-click on a paragraph edits it, the caret at the second click', () =>
+  withBrowser(async ({ page, s }) => {
+    await open(page, s, 'switching.html', { mode: 'directive' });
+    const id = await idOf(page, 'p#long');
+    const at = await wordAt(page, id, 'formatter');
+    await page.mouse.dblclick(at.x, at.y);
+    assert.equal(await mode(page), 'edit');
+    await until(async () => (await editable(page, id)) === 'plaintext-only');
+    assert.equal(await focused(page), sel(id));
+    const c = await caret(page, id);
+    assert.ok(c && c.collapsed && /^\w* breaks it onto/.test(c.after), `the caret at the click: ${JSON.stringify(c)}`);
+    assert.equal(await page.locator(BOX).count(), 0, 'the box tucked');
+  }));
+
 // The longest the first row gets: a two-digit count, in edit mode, stacked over another row,
 // where its column has the docket's max width less the two arrows'.
 browserTest('the docket\'s mode and its key fit on one line, stacked or not', () =>

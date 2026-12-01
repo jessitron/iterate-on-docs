@@ -202,11 +202,12 @@ export async function openTab(s, name, { storage = new Map(), mode = 'directive'
     // The box open on this element, tucked, with the element in its editing state: a click in
     // directive mode, then ⌘\ to edit mode. Unlike a click in edit mode, it edits the element
     // itself and not the text scope around it. The tab is in edit mode after; the box's
-    // buttons and field are in the tab's reach though it is out of sight.
+    // buttons and field are in the tab's reach though it is out of sight. A click on the
+    // element the box is already on switches to edit mode itself.
     edit(selector) {
       if (tab.mode() === 'edit mode') tab.key('\\', { metaKey: true });
       tab.open(selector);
-      tab.key('\\', { metaKey: true });
+      if (tab.mode() === 'directive mode') tab.key('\\', { metaKey: true });
     },
     type(text, field = tab.field()) {
       field.value = text;

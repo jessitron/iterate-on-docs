@@ -882,14 +882,20 @@
   var EDIT_MODE = 'edit mode', DIRECTIVE_MODE = 'directive mode';
   // ⌘\ (Ctrl+\ off a Mac) switches the mode from anywhere, typing or not; m does outside a text field.
   function modeKey() { return MAC ? '⌘\\' : 'Ctrl+\\'; }
-  function setDirecting(on) {
+  // at: where a click landed ({x, y}), for the caret; with none, the caret goes at the end.
+  function setDirecting(on, at) {
     directing = on;
     document.documentElement.setAttribute('data-hrv-mode', on ? 'directive' : 'edit');
     if (box) {
       if (on) toDirecting();
-      else toEditing();
+      else toEditing(at);
     }
     updateDocket();
+  }
+
+  // Whether the element has an editing state for edit mode to put it in.
+  function hasEditingState(id) {
+    return isTextScope(id) || isImage(id) || isLabel(id) || canGoInPage(id);
   }
 
   function toDirecting() {
@@ -911,15 +917,15 @@
     schedulePosition();
   }
 
-  function toEditing() {
+  function toEditing(at) {
     var id = boxId;
-    var editable = isTextScope(id) || isImage(id) || isLabel(id) || canGoInPage(id);
-    if (!editable) return;
+    if (!hasEditingState(id)) return;
     boxTucked = true;
     box.classList.add('hrv-tucked');
     syncMarker(id);
     seatText();
-    if (textEl) caretAtEnd(textEl);
+    if (textEl && at) caretAt(textEl, at);
+    else if (textEl) caretAtEnd(textEl);
     else if (isImage(id)) askImage();
     else if (isLabel(id)) askLabel();
     else switchPlace();
@@ -2080,8 +2086,9 @@
   // spellcheck, and IME, pastes plain text, and leaves the inline markup alone. In edit mode the
   // click opens the box tucked away and puts the caret where it landed (openBox's at); the
   // tag's ✎ ⌘\ shows the box in directive mode. Directive mode edits nothing: the
-  // box shows, the directive takes focus, and the text stays as it was. A click in the text
-  // moves the caret, and the box stays. Each edit saves the element's inner HTML (an html PUT),
+  // box shows, the directive takes focus, and the text stays as it was; a second click on it
+  // switches to edit mode, the caret where it landed. A click in text in place moves the
+  // caret, and the box stays. Each edit saves the element's inner HTML (an html PUT),
   // which the server cleans (domain/html-edits.mjs). Enter adds no line, but in a pre. ⌘/ puts
   // the markdown in the page in its place, as for any scope, and ⌘/ again brings the text back.
   // Escape and ⌘↵ close the box. One element at a time: the rest of the page doesn't change.
@@ -3230,6 +3237,12 @@
     e.preventDefault();
     e.stopPropagation();
     var hit = el.getAttribute('data-hrv');
+    // Directive mode, on the element the box is open on, where no smaller scope is: ⌘\ there,
+    // the caret where the click landed. An element with no editing state keeps its box.
+    if (directing && box && hit === boxId && hasEditingState(hit)) {
+      setDirecting(false, { x: e.clientX, y: e.clientY });
+      return;
+    }
     var edit = directing ? null : editScope(el);
     current = edit || hit;
     openBox(current, hit, { x: e.clientX, y: e.clientY }, !!edit);
