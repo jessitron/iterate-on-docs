@@ -203,6 +203,8 @@ test('Revert shows once a scope differs from the commit, and puts the committed 
     await until(() => !s.read('page.html').includes('>two</li>'));
     tab.click(revert());
     await until(() => s.read('page.html').includes('>two</li>'));
+    // The file holds it before the save's answer reaches the tab.
+    await until(() => tab.document.querySelectorAll('li').length === 2);
     assert.deepEqual([...tab.document.querySelectorAll('li')].map((li) => li.textContent), ['one', 'two'], 'the item returns');
     tab.close();
   }));

@@ -29,6 +29,10 @@
   var boxBehind = false;    // the file changed the open box's directive; it catches up when the box closes
   var boxHeld = false;      // the file changed content the open box is on; it swaps in when the box closes
   var heldBases = {};       // id -> true: elements whose base stays as the tab had it until the box closes
+  // id -> true: elements held for a box now closed. The page shows their old content until the
+  // catch-up behind Done swaps the new in, so a save's answer that lands first, as when Done
+  // follows a keystroke, leaves their bases old. Taking its bases made the swap look done.
+  var staleBases = {};
   var boxMovedTo = null;    // the ID the open box's directive landed on, its own element being gone
   var boxRefused = null;    // why the open box's saves of a kind stopped: {markdown?: text, directive?: text}
   var notices = [];         // [{id, kind}]: what changed since you last saw it, in document order
@@ -1303,7 +1307,7 @@
       }
       // An element held for the open box keeps the base the box opened on, so no content save
       // lands on content the box doesn't show.
-      for (var id in data.bases) if (!heldBases[id]) bases[id] = data.bases[id];
+      for (var id in data.bases) if (!heldBases[id] && !staleBases[id]) bases[id] = data.bases[id];
       if (change.kind === 'directive') savedDirectives[change.id] = body.directive;
       if (change.kind === 'directive' && data.from) landedOn(change.id, data);
       if (change.kind === 'resolve') savedDirectives[change.id] = '';
@@ -1562,6 +1566,7 @@
     // A page that lost track keeps its bases, so no save lands on content it doesn't show.
     var stale = keepBasesOf(held);
     for (var h in stale) heldBases[h] = true;
+    if (!lost) staleBases = {};   // the page shows the state now
     if (state.bases && !lost) for (var id in state.bases) if (!heldBases[id]) bases[id] = state.bases[id];
     if (state.markdowns && !lost) for (var k in state.markdowns) if (!heldBases[k]) markdowns[k] = state.markdowns[k];
     if (held.length) boxHeld = true;
@@ -1798,6 +1803,7 @@
     var told = boxRefused || boxMovedTo;
     boxRefused = null;
     boxMovedTo = null;
+    for (var h in heldBases) staleBases[h] = true;
     heldBases = {};
     // The file changed this element while the box was open: catch up, after the box's saves.
     if (boxBehind || boxHeld) {

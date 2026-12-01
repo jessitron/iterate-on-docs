@@ -10,6 +10,11 @@ import './dom-inspect.mjs';
 
 const page = () => parseHTML(`<html><body>${'<section><p class="x">some words here</p><ul><li>a</li><li>b</li></ul></section>'.repeat(200)}</body></html>`).document;
 
+// The walk these guard against ran for minutes, until killed. The short output is what shows
+// there's no walk; the time is a backstop with room for a loaded machine. At 50 ms it failed
+// at 124 ms with two other suites running.
+const QUICK_MS = 2000;
+
 function quick(fn) {
   const t = Date.now();
   let thrown = null;
@@ -22,7 +27,7 @@ test('util.inspect gives a node one short line', () => {
   const p = document.querySelector('p');
   const { ms } = quick(() => util.inspect(p));
   const said = util.inspect(p);
-  assert.ok(ms < 50, `${ms} ms`);
+  assert.ok(ms < QUICK_MS, `${ms} ms`);
   assert.ok(said.length < 200, said);
   assert.match(said, /^<p class="x"> "some words here" #\d+$/);
   assert.match(util.inspect(document), /^#document #\d+$/);
@@ -40,7 +45,7 @@ test('a failing assert.equal on a node throws at once, with a short message', ()
   ]) {
     const { ms, thrown } = quick(fn);
     assert.ok(thrown instanceof assert.AssertionError, `${name}: throws`);
-    assert.ok(ms < 200, `${name}: ${ms} ms`);
+    assert.ok(ms < QUICK_MS, `${name}: ${ms} ms`);
     assert.ok(thrown.message.length < 1000, `${name}: ${thrown.message.length} chars`);
   }
 });

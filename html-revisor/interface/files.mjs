@@ -2,7 +2,7 @@
 // file as of the last commit.
 // Tier III.
 import { execFile } from 'node:child_process';
-import { watch as fsWatch } from 'node:fs';
+import { watch as fsWatch, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -15,18 +15,40 @@ export const listDirectory = (dir) => fs.readdir(dir, { withFileTypes: true });
 // the file's directory, not the file: an editor that saves by writing a new file and renaming it
 // over the old one leaves a watch on the file pointed at the old one. One save fires fs.watch
 // several times; waiting for quiet makes it one call, and keeps a reader off a half-written file.
+// fs.watch drops changes on macOS: libuv runs one FSEvents stream for the whole process and
+// makes it again each time any watch starts or stops, and a write in that gap fires nothing, on
+// every directory watched. A tab opening on another page dropped about 1 write in 16. So a poll
+// of the file's stat every pollMs backs it up: a change fs.watch drops is heard that much later.
+// The poll's first stat is taken before this returns, and onChange comes once at the start, so
+// a write between the caller's read and the watch is heard too. onChange may come for no
+// change; the caller compares what it reads.
 // Returns a function that stops watching.
-export function watchFile(file, onChange, quietMs = 100) {
+export function watchFile(file, onChange, { quietMs = 100, pollMs = 250, watch = fsWatch } = {}) {
   const name = path.basename(file);
-  let timer = null;
-  const watcher = fsWatch(path.dirname(file), (_, changed) => {
-    if (changed && changed.toString() !== name) return;
+  let timer = null, stopped = false;
+  const changed = () => {
+    if (stopped) return;
     clearTimeout(timer);
     timer = setTimeout(onChange, quietMs);
+  };
+  const watcher = watch(path.dirname(file), (_, which) => {
+    if (which && which.toString() !== name) return;
+    changed();
   });
   watcher.on('error', () => {});
+  const stamp = (stat) => (stat ? `${stat.ino} ${stat.size} ${stat.mtimeMs}` : 'none');
+  let last = stamp(statSync(file, { throwIfNoEntry: false }));
+  const poll = setInterval(async () => {
+    const now = stamp(await fs.stat(file).catch(() => null));
+    if (now !== last) changed();
+    last = now;
+  }, pollMs);
+  poll.unref();
+  changed();
   return () => {
+    stopped = true;
     clearTimeout(timer);
+    clearInterval(poll);
     watcher.close();
   };
 }

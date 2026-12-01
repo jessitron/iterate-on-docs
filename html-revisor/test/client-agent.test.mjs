@@ -164,6 +164,37 @@ test('the held box saves its directive, and Done announces it with the version s
     tab.close();
   }));
 
+// Done on the keystroke: the directive's save is still out when the box closes, and its answer
+// carries the new bases of the held element. The page still shows the old, so the catch-up swaps.
+test('Done pressed while the held box\'s directive is still saving shows the agent\'s change', () =>
+  withServer(async (s) => {
+    const tab = await openTab(s, 'page.html');
+    const p = tab.idOf('p');
+    tab.open('p');
+    await replace(s, p, '<p>By the agent</p>');
+    await until(() => tab.message() === 'this element changed; close the box to see it');
+    tab.type('is this a rule');
+    tab.done();
+    await until(() => tab.el('p').textContent === 'By the agent');
+    assert.ok(s.read('page.html').includes('<!-- @AI: is this a rule -->'));
+    tab.close();
+  }));
+
+test('Done pressed while the directive on a gone element is still saving takes the element out', () =>
+  withServer(async (s) => {
+    s.write('page.html', s.read('page.html').replace('<ul>', '<section><h2>Items</h2><ul>').replace('</ul>', '</ul></section>'));
+    const tab = await openTab(s, 'page.html');
+    const ul = tab.idOf('ul');
+    tab.open('li');
+    await agent(s, { change: 'remove', id: ul, version: (await read(s, ul)).version });
+    await until(() => tab.message() === 'this element changed; close the box to see it');
+    tab.type('louder');
+    tab.done();
+    await until(() => !tab.el('ul'));
+    assert.match(s.read('page.html'), /<!-- @AI: louder -->/);
+    tab.close();
+  }));
+
 // The trial's case: echo.
 test('a box opened before the agent\'s change and closed after it, with nothing of hers, announces nothing', () =>
   withServer(async (s) => {

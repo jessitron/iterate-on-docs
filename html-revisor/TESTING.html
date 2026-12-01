@@ -48,7 +48,7 @@
     <section id="suite">
       <h2>The suite</h2>
       <p>
-        <code>npm test</code> is <code>node --test</code>. It runs each file under <code>test/</code> in its own process, several at once. One dependency, for the browser files alone: <code>playwright-core</code>, a devDependency. Deploy runs these tests inside iterate-on-docs, where <code>npm install</code> can't run, so there the browser files skip, as they do on a machine with no Google Chrome. node --test runs every <code>.mjs</code> under <code>test/</code>, so each <code>-lib</code> file counts as one test.
+        <code>npm test</code> is <code>node --test</code>. It runs each file under <code>test/</code> in its own process, several at once. One dependency, for the browser files alone: <code>playwright-core</code>, a devDependency. Deploy runs these tests inside iterate-on-docs, where <code>npm install</code> can't run, so there the browser files skip, as they do on a machine with no Google Chrome. node --test runs every <code>.mjs</code> under <code>test/</code>, so each <code>-lib</code> file counts as one test. A failing run ends with <code>Failed (n):</code> and a line for each failing test, its file, name, and message: <code>test/failures-reporter.mjs</code> writes them after the spec reporter, so the end of deploy's and release's logs names them.
       </p>
       <table>
         <thead>
@@ -113,6 +113,13 @@
             <td>Server</td>
             <td><code>live-notice.test.mjs</code></td>
             <td>The event stream that tells an open tab its page changed.</td>
+          </tr>
+          <tr>
+            <td>Server</td>
+            <td><code>files.test.mjs</code></td>
+            <td>
+              The file watch hears a write that fs.watch drops, by its poll.
+            </td>
           </tr>
           <tr>
             <td>Server</td>
@@ -348,6 +355,63 @@
           </tr>
         </tbody>
       </table>
+      <h3 id="flakes-2026-12-01">2026-12-01: flakes under load</h3>
+      <p>
+        A deploy's test run failed once and passed on the rerun. To find why, a script in <code>/tmp</code> ran the whole suite in rounds, three at once: two copies of the committed tree with <code>node_modules</code>, and one without, as deploy's copy is. Each run had its own copy, the caps of <code>npm test</code>, and an outer <code>timeout</code>, and the script counted each failing test by name.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Failing test</th>
+            <th class="n">Before</th>
+            <th class="n">After</th>
+            <th>Cause</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>client-agent</code>: the held box saves its directive</td>
+            <td class="n">12</td>
+            <td class="n">0</td>
+            <td rowspan="2">
+              Product: Done on a held box let a save's late answer set the element's new base, and the catch-up skipped the swap. Done on the keystroke lost the agent's change every time.
+            </td>
+          </tr>
+          <tr>
+            <td><code>client-agent</code>: the element under the open box is gone</td>
+            <td class="n">11</td>
+            <td class="n">0</td>
+          </tr>
+          <tr>
+            <td><code>client-sync</code>: Revert shows once a scope differs</td>
+            <td class="n">6</td>
+            <td class="n">0</td>
+            <td>Test: it read the tab once the file changed, before the save's answer reached the tab.</td>
+          </tr>
+          <tr>
+            <td><code>live-notice</code>: an edit that goes around the server</td>
+            <td class="n">3</td>
+            <td class="n">0</td>
+            <td rowspan="2">
+              Product: fs.watch on macOS drops writes while any watch in the process starts or stops. A poll backs it up.
+            </td>
+          </tr>
+          <tr>
+            <td><code>client-in-page</code>: a content edit on an element that changed on disk</td>
+            <td class="n">1, in a trial run</td>
+            <td class="n">0</td>
+          </tr>
+          <tr>
+            <td><code>dom-inspect</code>: util.inspect gives a node one short line</td>
+            <td class="n">0</td>
+            <td class="n">1</td>
+            <td>Test: it asserted 50 ms and took 124 under load. Fixed after the first after-run.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="note">
+        Before: 20 rounds of 3 suites at a84fcbf, 25 of 60 runs failed. After: 20 rounds of 3, 1 of 60 failed, the dom-inspect timing; with that fixed, 20 rounds of 4 suites at once, 0 of 80 failed, each run about 29 s under that load. A 14-core Mac, Node 25.6, with other agents' work on the machine. A suite alone took 9.2 s before and 9.3 s after, median of five: the poll costs nothing to see.
+      </p>
       <h3 id="browser-2026-11-30">2026-11-30: the browser files, and the scope-rules tab file</h3>
       <div class="bars" role="img" aria-label="Wall time per browser file, run alone, on 2026-11-30">
         <div><code>browser-in-page-saves.test.mjs</code></div>

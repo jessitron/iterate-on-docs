@@ -184,9 +184,12 @@ test('with HRV_TELEMETRY, a GET and a PUT send spans for their steps', () =>
 
 test('the span clock has a fraction of a millisecond and follows the wall clock', async () => {
   const { makeClock, spanTime } = await import('../interface/telemetry.mjs');
+  // Between two wall readings, not within a few ms of one: a loaded machine can pause between.
+  const before = Date.now();
   const a = spanTime(), b = spanTime();
+  const after = Date.now();
   assert.ok(b > a, 'two readings in a row differ');
-  assert.ok(Math.abs(a - Date.now()) < 3, 'the clock reads epoch milliseconds');
+  assert.ok(a > before - 3 && a < after + 3, `the clock reads epoch milliseconds: ${before} ${a} ${after}`);
 
   // A sleep stops the monotonic clock and not the wall clock: the anchor moves.
   let wall = 1_000_000, mono = 10.25;
