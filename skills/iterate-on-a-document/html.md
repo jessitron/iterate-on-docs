@@ -20,8 +20,11 @@ The server prints announcements to stdout on each change by the user. You can re
 ## Hand off
 
 Give the user the page URL instead of the file path. If you changed just one section, link them
-to that section: `<page URL>#<its id>`. Give the section an `id` if it has none. Tell them to reload the page, then click a
-block, a link, an image, or part of an SVG to leave a directive on it or change its wording.
+to that section: `<page URL>#<its id>`. Give the section an `id` if it has none. Tell them to reload the page. It
+opens in edit mode: a click on text edits it where it sits, `⌘/` switches it to its markdown
+and back, and `⌘\` (or the tag's `✎ ⌘\`) goes to directive mode on that element, where they
+write a directive. In directive mode a click on a block, a link, an image, or part of an SVG
+opens the box for a directive. `⌘>` moves out to what holds the element, and `⌘<` back in.
 Their directives and edits save into the file. They can also edit the file by hand.
 
 ## Tidy
@@ -51,7 +54,8 @@ form needs no `action` and no submit button.
 When the user should edit a group of elements as one piece, such as one person's part of a
 page, wrap the group in a `<section>` and give the section padding and a border:
 `section section { border: 1px solid; border-radius: 8px; padding: 16px 20px; }`. A click on
-an element picks the innermost scope, so a section with no padding of its own is hard to pick.
+an element picks the innermost scope, so a section with no padding of its own is hard to pick
+(`⌘>` steps out to it from inside).
 Its padding is empty space that belongs only to the section (Jess, 2026-11-25).
 
 ## Find directives
