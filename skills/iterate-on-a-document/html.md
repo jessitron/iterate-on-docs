@@ -56,7 +56,7 @@ page, wrap the group in a `<section>` and give the section padding and a border:
 `section section { border: 1px solid; border-radius: 8px; padding: 16px 20px; }`. A click on
 an element picks the innermost scope, so a section with no padding of its own is hard to pick
 (`⌘>` steps out to it from inside).
-Its padding is empty space that belongs only to the section (Jess, 2026-11-25).
+Its padding is empty space that belongs only to the section.
 
 ## Find directives
 
