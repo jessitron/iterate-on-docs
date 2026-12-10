@@ -48,7 +48,7 @@ can't be picked for a directive, and clicks there go to the page.
 To ask the user for answers, write a form with plain fields: `<input>`, `<textarea>`, `<select>`,
 checkboxes, radios. Each change saves into the file: `checked` on a checkbox or radio, `value` on
 an input, a textarea's text, `selected` on an option. Each also prints an announcement on the
-server's stdout. Read the answers from stdout, the HTML file, or `git diff`. Set starting values as in HTML, but start a `<select>` on an empty option like `(pick one)`: if your suggestion starts selected, the user can't pick it, and you can't tell their choice from a field they never touched. The
+server's stdout. Read the answers from stdout, the HTML file, or `git diff`. Set starting values as in HTML. The
 form needs no `action` and no submit button.
 
 When the user should edit a group of elements as one piece, such as one person's part of a
