@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Ideas raided from Chopin</title>
+    <style>
+  body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2em auto; padding: 0 1em; line-height: 1.5; color: #222; }
+  h1 { font-size: 1.7em; margin-bottom: 0.2em; }
+  h2 { margin-top: 2em; border-bottom: 1px solid #ccc; padding-bottom: 0.2em; }
+  h3 { margin-top: 1.5em; }
+  .lede { color: #555; }
+  .box { background: #f7f7f2; border-left: 4px solid #2a8a4a; padding: 0.6em 1em; margin: 1em 0; }
+  blockquote { background: #f4f0fa; border-left: 4px solid #b0309a; padding: 0.6em 1em; margin: 1em 0; }
+  blockquote p { margin: 0; }
+  code { background: #f1f1f1; padding: 0 3px; }
+  ol li, ul li { margin: 0.3em 0; }
+</style>
+  </head>
+  <body>
+    <h1>Ideas raided from Chopin</h1>
+    <p class="lede">
+      What <a href="https://github.com/githubnext/chopin">githubnext/chopin</a>, a collaborative document editor with a hosted agent, does that beats one straight-line chat, and what html-revisor could take. Jess's notes are quoted, with the agent's answers under them. A record, not kept current. Research for Jess, 2026-12-08.
+    </p>
+    <div class="box">
+      <strong>Three lessons from trying to use it.</strong> Chopin wouldn't run locally without a pool of cloud VMs, so these notes were written into a Chopin document over its MCP instead.
+      <ul>
+        <li><strong>The editor and the agent's interface must accept each other's output.</strong> Jess's browser edits left markdown that failed Chopin's own round-trip check, so the MCP refused every update to that document, and the answers had to go in a new one.</li>
+        <li><strong>The agent must see whatever the person can.</strong> Jess left comments on passages; the MCP can't read open comment threads, so the agent never saw them.</li>
+        <li><strong>A refusal must say why.</strong> One refusal came back as a bare <code>protected-projection</code>, a catch-all for refusals that report no reason.</li>
+      </ul>
+    </div>
+    <p>What Chopin does that beats one straight-line chat, ordered by how
+    directly it helps. File paths are in <code>githubnext/chopin</code>. The
+    pool, sandboxes and per-person billing are left out: most of Chopin's
+    complexity is multi-tenant hosting, and none of it is the interface.</p>
+    <p>Your notes are kept as quotes, with my answers under them.</p>
+    <blockquote>
+    <p><strong>Jess:</strong> what I care about is the interfaces: the
+    interface to me, and the interface to you. I do not need multihuman
+    yet.</p>
+    </blockquote>
+    <p>Noted. That drops Chopin's group-chat pacing (#6) and most of its
+    sign-in and permission machinery. What's left is two interfaces over one
+    shared artifact: yours, and the agent's.</p>
+    <h2 id="1-questions-are-records-not-prose">1. Questions are records, not
+    prose</h2>
+    <p>When the agent needs to ask something, it opens a Decision card
+    instead of writing "should we X or Y?" in chat. The answer is saved as
+    an attributed record (who, when, what), and the document's prose is
+    drawn from that record. Later edits, by a person or the agent, can't
+    quietly overwrite what was decided.</p>
+    <blockquote>
+    <p><strong>Jess:</strong> we have learned that I want the agent to
+    decide whether that's a decision. Some answers are instructions or
+    rejections or requests to change the question.</p>
+    </blockquote>
+    <p>Agreed, and it's a real change to Chopin's model. In Chopin, saving a
+    card makes a record, whatever the answer says. In yours, a reply to a
+    question is a message; the agent then classifies it as a decision
+    (record it), an instruction (go do it, then ask again or close the
+    question), a rejection of the question, or a reframe (rewrite the
+    question). Only the first becomes a record.</p>
+    <ul>
+    <li>After each reply, a cheap classifier checks whether the agent left
+    questions in its prose. If it did, the agent gets one automatic
+    follow-up turn to turn them into cards.</li>
+    <li>What it lacks: a card records a choice, but it can't say "go look."
+    In the fading-path document, answers like "this is documented in the
+    repo, read it" were saved as answers, and the agent never went and
+    read.</li>
+    <li>Where: <code>packages/question/</code>,
+    <code>docs/decisions.md</code>.</li>
+    </ul>
+    <blockquote>
+    <p><strong>Jess:</strong> clever (on the classifier follow-up)</p>
+    </blockquote>
+    <h2 id="2-conversations-pinned-to-a-passage">2. Conversations pinned to
+    a passage</h2>
+    <p>A comment on a paragraph is its own thread with the agent, with that
+    passage as its focus. Side topics stay out of the main thread.</p>
+    <blockquote>
+    <p><strong>Jess:</strong> now this is super relevant. My html-revisor
+    app is aiming for this, but hasn't achieved multi-threads yet. It has
+    achieved attributing a comment to a block. (html, not markdown. html is
+    more flexible)</p>
+    </blockquote>
+    <h3 id="how-the-anchors-work-crdt-part">How the anchors work, CRDT
+    part</h3>
+    <blockquote>
+    <p><strong>Jess:</strong> the CRDT part is interesting. Tell me a lot
+    about that!</p>
+    </blockquote>
+    <p>Chopin's document is a Yjs CRDT. In Yjs, every inserted character
+    (more precisely, every run of characters typed together) is an item with
+    a permanent ID: the inserting client's ID plus that client's counter.
+    Deleted items stay behind as tombstones. So "a position" can be "just
+    after item X" instead of "offset 42." That's a Yjs relative position:
+    concurrent inserts and deletes elsewhere don't move it, because it
+    points at an identity, not a count.</p>
+    <p>A Chopin anchor (<code>Anchor</code> in
+    <code>packages/protocol/plan.d.ts</code>) is three things:</p>
+    <ul>
+    <li><strong>position:</strong> an encoded Yjs relative position of the
+    block.</li>
+    <li><strong>digest:</strong> a canonical hash of the block's
+    content.</li>
+    <li><strong>epoch:</strong> which Yjs history the position belongs to.
+    When the server rebuilds a document (after a bad edit, say), it starts a
+    new epoch, and every old position becomes meaningless.</li>
+    </ul>
+    <p>Resolving one goes in order:</p>
+    <ol type="1">
+    <li>The position, if it's from the current epoch and still lands in a
+    live block.</li>
+    <li>Otherwise the digest: find the one block whose content hashes the
+    same. If one is found, the anchor is rewritten as a position on that
+    block and marked as recovered, because it may be an identical copy
+    rather than the original.</li>
+    <li>Otherwise it's kept, marked <code>orphaned</code>. It's never
+    re-attached by guessing, such as by fuzzy text match.</li>
+    </ol>
+    <p>A passage, the phrase a comment is on, adds start and end positions
+    inside its first and last blocks, a bounded quote of the text, its
+    offset, and its length.</p>
+    <p>Two details are worth stealing:</p>
+    <ul>
+    <li><strong>The client never sends positions.</strong> To make a
+    comment, the browser sends block indices, the selected quote and an
+    offset. The server checks them against its own copy and makes the
+    positions itself. A client can't place a comment somewhere the prose
+    doesn't agree it belongs
+    (<code>packages/editor/src/passage.ts</code>).</li>
+    <li><strong>Deleting the words resolves the thread.</strong> If an edit
+    leaves a passage covering no characters, the thread resolves in the same
+    commit. An undo that brings the words back reopens it.</li>
+    </ul>
+    <p>What this means for html-revisor: your <code>data-hrv</code> IDs
+    already are the identity half, at element granularity, and your
+    <code>version</code> and <code>saw</code> hashes are the digest half.
+    You don't need a CRDT unless you and the agent type in the same element
+    at the same moment. What you could take is the resolution order: ID
+    first, then a content hash, then "orphaned, kept, shown as such" instead
+    of a guess.</p>
+    <h3 id="do-thread-agents-have-the-main-context">Do thread agents have
+    the main context?</h3>
+    <blockquote>
+    <p><strong>Jess:</strong> this is interesting too. so the agents
+    answering comments don't have the full main agent context?</p>
+    </blockquote>
+    <p>They have it up to the fork. A thread forks the main agent session at
+    the message the thread hangs off (<code>forkState</code> in
+    <code>apps/server/src/chat/threads.ts</code>). The thread's agent starts
+    with everything the main conversation held at that point, then diverges.
+    From then on, neither sees the other. The thread hands back only notes:
+    what was decided, by whom, and which card it answered, up to 20 unread
+    (<code>tell_chat_planner</code>,
+    <code>apps/server/src/chat/thread-notes.ts</code>).</p>
+    <p>So a thread is a branch of the conversation, and a note is a
+    squash-merge of its outcome. The main context never pays for the side
+    discussion.</p>
+    <h2 id="3-the-artifact-is-the-center-with-chat-beside-it">3. The
+    artifact is the center, with chat beside it</h2>
+    <blockquote>
+    <p><strong>Jess:</strong> yeah lol in theory. Really if I push the
+    "chat" button in upper right I just get blank screen.</p>
+    </blockquote>
+    <p>That's a bug, probably in the layout that hides Chat on narrow
+    windows. One more reason to raid rather than use.</p>
+    <p>The agent edits through structural block operations
+    (<code>edit_plan</code>,
+    <code>apps/server/src/agent/document-ops.ts</code>) instead of rewriting
+    the whole document, so a person's cursor, selection and undo history
+    survive its edits. Its edits highlight briefly, and its cursor shows
+    where it's working.</p>
+    <p>A note on irony: the MCP I'm using doesn't offer that.
+    <code>update_document</code> replaces the whole document against a
+    revision, so I rewrote all of this to add answers. Only the built-in
+    Planner gets block operations.</p>
+    <blockquote>
+    <p><strong>Jess:</strong> See I need this. But with HTML, which might be
+    easier because it defines scopes all over the place. "its edits
+    highlight briefly" that's a challenge that I have, showing where the
+    agent is doing stuff.</p>
+    </blockquote>
+    <p>Here's how Chopin highlights its changes:</p>
+    <ul>
+    <li><strong>Marks follow the edit.</strong> A change mark is broadcast
+    only after the update that creates its nodes, so the mark never points
+    at something the browser doesn't have yet.</li>
+    <li><strong>Removed things mark the gap.</strong> Added and moved marks
+    attach to live blocks. A removal is marked on the gap it left, not on an
+    empty tombstone.</li>
+    <li><strong>Marks are ephemeral.</strong> They're a broadcast, not
+    saved, and each tab holds at most 50 unseen until they scroll into
+    view.</li>
+    <li><strong>The cursor is separate.</strong> The agent's cursor and its
+    change marks are different things. The cursor sits after the last block
+    it changed, even off screen.</li>
+    </ul>
+    <p>For html-revisor, your agent's changes already go through
+    <code>change.mjs</code> naming a scope ID, so the server knows exactly
+    which <code>data-hrv</code> elements changed. Send those IDs with the
+    live notice, and have the tab mark them when it swaps them in. Your
+    "refresh" trace already counts the swaps.</p>
+    <p>Seen in fading-path: after each answer, the agent folded it into the
+    prose ("the contract can change, because the project owns the spine").
+    The conversation became the document, and the Q&amp;A stays attached as
+    evidence.</p>
+    <blockquote>
+    <p><strong>Jess:</strong> I like the part where the document is
+    describing the outcome so far, while the conversation is happening in
+    threads. But also I am looking for threads with a great interface... I
+    think mine might need both. The shared doc, and also a thread can have
+    html inside it because text is insufficient... there are "we are
+    chatting here" sections that can be closed and deleted when the thread
+    ends, and "we are writing together here" parts where we're making
+    something persistent.</p>
+    </blockquote>
+    <p>This seems like the core of the app you want: two kinds of region on
+    one page.</p>
+    <ul>
+    <li><strong>Writing-together regions:</strong> persistent, the outcome
+    so far.</li>
+    <li><strong>Chatting regions:</strong> threads, anchored to a writing
+    region, rich (HTML, not just text), and disposable. When one closes,
+    what it decided is folded into the writing, and the thread can go.</li>
+    </ul>
+    <p>Chopin has both kinds, but its threads are plain text and live in a
+    side panel, not on the page.</p>
+    <h2 id="4-nothing-found-is-not-not-looked-yet">4. "Nothing found" is not
+    "not looked yet"</h2>
+    <p>A link between a passage and the things it relates to has four
+    states: <code>pending</code>, <code>linked</code>,
+    <code>deliberately empty</code> (the agent looked and found nothing) and
+    <code>orphaned</code> (what it linked to is gone). Most tools collapse
+    the middle two into one, and that's where trust leaks away.</p>
+    <blockquote>
+    <p><strong>Jess:</strong> what is a passage? The domain vocabulary can
+    be useful to us</p>
+    </blockquote>
+    <p>Chopin's words, from its types and docs:</p>
+    <ul>
+    <li><strong>Document:</strong> the authored artifact. The server's live,
+    in-memory copy of an open one is a <strong>room</strong>.</li>
+    <li><strong>Block:</strong> a top-level unit of the document: a
+    paragraph, heading, list, table, card. Blocks are what anchors point
+    at.</li>
+    <li><strong>Anchor:</strong> a pointer to one block: position, digest,
+    epoch.</li>
+    <li><strong>Passage:</strong> the exact text a comment is on: the blocks
+    it spans, start and end inside them, and a quote.</li>
+    <li><strong>Thread:</strong> the conversation on a passage.</li>
+    <li><strong>Questionnaire</strong> or <strong>card:</strong> a set of
+    questions, shown in the document.</li>
+    <li><strong>Decision:</strong> the answered record. The card in the
+    prose is its <strong>projection</strong>; the record is the
+    authority.</li>
+    <li><strong>Sidecar:</strong> where records live, beside the document
+    text rather than in it.</li>
+    <li><strong>Relationship:</strong> the link from a decision to the
+    blocks it's about, in one of the four states above.</li>
+    </ul>
+    <h2 id="5-you-can-always-send">5. You can always send</h2>
+    <p>A message sent while the agent works is never dropped.</p>
+    <ul>
+    <li>Either it reaches the agent at its next step, or it waits in a
+    visible queue you can edit or cancel.</li>
+    <li>Each message shows where it is: Sending, then Queued or 2nd in line,
+    then Started.</li>
+    <li>If delivery is uncertain, the message says "chopin may not have read
+    this" and offers Send again, rather than pretending it arrived.</li>
+    </ul>
+    <blockquote>
+    <p><strong>Jess:</strong> I didn't get this to work. Currently my
+    html-revisor (the server) outputs a stream of things the user
+    changed/commented on, which the agent receives in its process watcher.
+    does that have the same effect?</p>
+    </blockquote>
+    <p>Half of it. Your Announcement stream is delivery: what you did
+    reaches the agent, and it's never dropped. Your <code>saw</code> vs
+    <code>version</code> even catches the case where you commented on stale
+    content, which Chopin's outbox doesn't.</p>
+    <p>The half Chopin adds is showing you where each message is. Your
+    stream has no step where your page shows: sent, the agent picked it up,
+    the agent is working on it, done. That's what makes it safe to keep
+    typing while the agent works.</p>
+    <h2 id="6-one-seam-for-judgment-calls">6. One seam for judgment
+    calls</h2>
+    <p>Every "should the agent speak now?" or "did it ask a question?" goes
+    through a single <code>Decide</code> function. It asks typed choice,
+    bool or score questions of a small classifier model and validates the
+    answers (<code>apps/server/src/conversation-plan/decisions.ts</code>).
+    It keeps fuzzy calls out of the main model's context.</p>
+    <blockquote>
+    <p><strong>Jess:</strong> that's pretty neat. Not sure I need it. I want
+    the agent to be able to work in one part of the interface while I work
+    in another.</p>
+    </blockquote>
+    <p>Agreed, skip it. Working in parallel on separate parts is a matter of
+    scopes and their versions (#2, #3), not of judgment calls.</p>
+    <h2 id="7-background-work-produces-documents">7. Background work
+    produces documents</h2>
+    <p><code>/research</code> produces a child document with its own
+    Decisions, not a wall of chat. <code>orchestrate</code> lets one
+    document create a document per workstream, then read and answer their
+    Decisions from the parent.</p>
+    <blockquote>
+    <p><strong>Jess:</strong> I like this part too, and sometimes model it
+    with "make another page" using html-revisor, but when the agent is
+    writing the whole html, that's way too much overhead for it.</p>
+    </blockquote>
+    <p>So the agent needs a cheap way to make a page: a template plus a few
+    named regions to fill, not a whole HTML document from scratch. It's the
+    same lesson as #3: the agent should change parts, not rewrite
+    wholes.</p>
+    <h2 id="where-to-start">Where to start</h2>
+    <p>Your notes point at one app: a page with writing regions and chatting
+    regions, both editable by you in the browser and by the agent through a
+    CLI that names scopes, with live marks showing where the agent just
+    changed something.</p>
+  </body>
+</html>

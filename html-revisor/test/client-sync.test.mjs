@@ -21,7 +21,7 @@ test('a markdown save puts the answer\'s HTML in the page, and the box stays on 
     assert.match(s.read('page.html'), /First paragraph, <strong>edited<\/strong>/);
     assert.equal(tab.el('p').innerHTML, 'First paragraph, <strong>edited</strong>', 'the HTML the server wrote, not the markdown');
     assert.equal(tab.idOf('p'), id, 'the paragraph keeps its ID');
-    assert.equal(tab.layer.querySelector('.hrv-box .hrv-what').textContent, 'p · First paragraph, edited', 'the header reads the new text');
+    assert.equal(tab.layer.querySelector('.hrv-box').getAttribute('aria-label'), 'p · First paragraph, edited', 'the header reads the new text');
     await until(() => tab.hint() === 'saved');
     tab.type('First paragraph, **edited** twice', tab.content());
     await until(() => s.read('page.html').includes('twice'));
@@ -45,7 +45,7 @@ test('a list typed into a sentence: the box, the directive, and the next save fo
     assert.equal(holder.textContent.trim(), 'one and two');
     const id = holder.getAttribute('data-hrv');
     assert.ok(tab.box() || tab.tucked(), 'the box stays open');
-    assert.equal(tab.layer.querySelector('.hrv-box .hrv-what').textContent, 'p · one and two');
+    assert.equal(tab.layer.querySelector('.hrv-box').getAttribute('aria-label'), 'p · one and two');
     assert.notEqual(id, listId, 'the paragraph is a new element, with an ID of its own');
     assert.equal(tab.layer.querySelector(`.hrv-marker[data-for="${listId}"]`), null, 'no marker on the old ID');
     assert.ok(tab.layer.querySelector(`.hrv-marker[data-for="${id}"]`), 'the directive\'s marker is on the paragraph');
@@ -275,7 +275,7 @@ test('opening a second box commits the first: its Done goes out after its save, 
     tab.type('say more');
     tab.open('h1');
     assert.equal(tab.layer.querySelectorAll('.hrv-box').length, 1);
-    assert.equal(tab.layer.querySelector('.hrv-box .hrv-what').textContent, 'h1 · Title');
+    assert.equal(tab.layer.querySelector('.hrv-box').getAttribute('aria-label'), 'h1 · Title');
     assert.ok(tab.marker('p').classList.contains('hrv-working'), 'the first box\'s turn is the agent\'s');
     await until(() => s.announcements().length === 1);
     assert.ok(s.read('page.html').includes('<!-- @AI: say more -->'), 'its save landed before its Done');

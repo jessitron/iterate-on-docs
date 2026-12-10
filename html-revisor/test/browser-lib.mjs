@@ -69,12 +69,12 @@ export async function withBrowser(fn, { extra = {}, viewport = { width: 1100, he
   }
 }
 
-// Open a page and wait for the client's layer. It opens in edit mode; { mode: 'directive' }
-// presses m.
+// Open a page and wait for the client's layer. A page opens in directive mode; the browser
+// files test editing, so open switches to edit mode (m) unless { mode: 'directive' }.
 export async function open(page, s, name, { mode = 'edit' } = {}) {
   await page.goto(`${s.base}/${name}`);
   await page.waitForSelector('#hrv-layer .hrv-docket');
-  if (mode === 'directive') await page.keyboard.press('m');
+  if (mode === 'edit') await page.keyboard.press('m');
 }
 
 // The element's ID in the served page, found by a selector.

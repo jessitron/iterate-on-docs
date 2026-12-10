@@ -20,7 +20,7 @@ const bar = (tab) => tab.layer.querySelector('.hrv-box .hrv-up');
 const steps = (tab) => [...bar(tab).querySelectorAll('.hrv-up-step')].map((b) => b.textContent);
 const at = (tab) => bar(tab).querySelector('[aria-current]')?.textContent;
 const stepTo = (tab, name) => [...bar(tab).querySelectorAll('.hrv-up-step')].find((b) => b.textContent === name);
-const what = (tab) => tab.box().querySelector('.hrv-what').textContent;
+const what = (tab) => tab.box().getAttribute('aria-label');
 const turnsInFile = (text) => [...text.matchAll(/<!-- @AI: (.*?) -->/g)].map((m) => m[1]);
 
 const NESTED = `<html><head><title>t</title></head><body>

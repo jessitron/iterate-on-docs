@@ -137,7 +137,7 @@ test('the tag\'s pencil is ⌘\\: titled, it takes you to directive mode, the bo
     tab.click(pencil);
     assert.equal(tab.mode(), 'directive mode');
     assert.ok(tab.box(), 'the box in sight');
-    assert.match(tab.box().querySelector('.hrv-what').textContent, /^p /, 'on the paragraph');
+    assert.match(tab.box().getAttribute('aria-label'), /^p /, 'on the paragraph');
     assert.ok(tab.document.activeElement === tab.field(), 'focus in the directive');
     assert.ok(tag(tab).hidden, 'directive mode wears no tag');
     tab.close();

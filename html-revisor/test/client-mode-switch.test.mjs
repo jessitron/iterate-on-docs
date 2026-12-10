@@ -19,6 +19,29 @@ function edit(tab, el, html) {
 
 const modeKey = (tab, target, init = { metaKey: true }) => tab.key('\\', init, target);
 
+test('a page opens in directive mode; the box\'s Edit at its top right goes to edit mode', () =>
+  withServer(async (s) => {
+    const tab = await openTab(s, 'page.html', { mode: 'directive' });
+    assert.equal(tab.document.documentElement.getAttribute('data-hrv-mode'), 'directive');
+    tab.open('p');
+    const edit = tab.box().querySelector('.hrv-head .hrv-to-edit');
+    assert.equal(edit.textContent, 'Edit ⌘\\', 'the button names its key');
+    tab.click(edit);
+    assert.equal(tab.mode(), 'edit mode');
+    assert.ok(tab.tucked(), 'the box tucks');
+    assert.equal(tab.el('p').getAttribute(EDITABLE), 'plaintext-only', 'the paragraph edits in place');
+    tab.close();
+  }));
+
+test('a scope with no editing state shows no Edit', () =>
+  withServer(async (s) => {
+    s.write('shapes.html', '<p>words</p><hr>');
+    const tab = await openTab(s, 'shapes.html');
+    tab.open('hr');
+    assert.equal(tab.box().querySelector('.hrv-to-edit'), null);
+    tab.close();
+  }));
+
 test('⌘\\ switches the mode with nothing open, and the docket names the mode and the key', () =>
   withServer(async (s) => {
     const tab = await openTab(s, 'page.html', { mode: 'edit' });
@@ -68,7 +91,7 @@ test('edit to directive while typing in place: the edit saves, the text leaves p
     assert.equal(p.hasAttribute(EDITABLE), false, 'the text is not in place');
     assert.ok(tab.box(), 'the box in sight');
     assert.equal(tab.tucked(), null);
-    assert.match(tab.box().querySelector('.hrv-what').textContent, /^p · First paragraph/, 'on the same element');
+    assert.match(tab.box().getAttribute('aria-label'), /^p · First paragraph/, 'on the same element');
     assert.ok(tab.document.activeElement === tab.field(), 'focus in the directive');
     assert.ok(tag(tab).hidden, 'no editing tag');
     await until(() => s.read('page.html').includes('First paragraph, typed'));
@@ -89,7 +112,7 @@ test('edit to directive with the markdown in the page: the field leaves, the ele
     modeKey(tab);
     assert.equal(inPage(tab), null);
     assert.equal(tab.el('ul').hasAttribute(HIDDEN), false, 'the list shows');
-    assert.match(tab.box().querySelector('.hrv-what').textContent, /^ul/);
+    assert.match(tab.box().getAttribute('aria-label'), /^ul/);
     assert.ok(tab.document.activeElement === tab.field());
     tab.close();
   }));
@@ -185,7 +208,7 @@ test('directive mode, the box on a list: a click on an item moves the box there 
     const li = tab.el('li');
     tab.click(li);
     assert.equal(tab.mode(), 'directive mode', 'the mode stays');
-    assert.match(tab.box().querySelector('.hrv-what').textContent, /^li/, 'the box on the item');
+    assert.match(tab.box().getAttribute('aria-label'), /^li/, 'the box on the item');
     assert.equal(li.hasAttribute(EDITABLE), false, 'nothing edits');
     tab.click(li);
     assert.equal(tab.mode(), 'edit mode');

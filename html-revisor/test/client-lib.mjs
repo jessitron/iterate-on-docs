@@ -73,9 +73,8 @@ function eventSourceFor(base, streams) {
 }
 
 // Open a page in a tab: GET it, parse it, and run client.js on it. The tab's fetches go to the
-// server; its localStorage is a Map that a second tab can share. A page opens in edit mode;
-// the tab switches to directive mode (m) unless { mode: 'edit' }, since most tests here open a
-// box with a click.
+// server; its localStorage is a Map that a second tab can share. A page opens in directive
+// mode, where most tests here open a box with a click; { mode: 'edit' } switches (m).
 export async function openTab(s, name, { storage = new Map(), mode = 'directive' } = {}) {
   const html = await (await fetch(`${s.base}/${name}`)).text();
   const window = parseHTML(html);
@@ -239,7 +238,7 @@ export async function openTab(s, name, { storage = new Map(), mode = 'directive'
     close() { streams.forEach((e) => e.close()); timers.forEach((t) => clearTimeout(t)); },
   };
   await tab.connected();
-  if (mode === 'directive') tab.key('m');
+  if (mode === 'edit') tab.key('m');
   return tab;
 }
 

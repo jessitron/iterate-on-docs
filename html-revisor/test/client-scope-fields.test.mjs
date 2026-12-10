@@ -108,7 +108,7 @@ test('a shape, or a label holding a tspan, opens the box', () =>
     assert.equal(labelField(tab), null);
     tab.open('text:nth-of-type(2)');
     assert.ok(tab.box(), 'so does a label with a tspan');
-    assert.match(tab.box().querySelector('.hrv-what').textContent, /^text /);
+    assert.match(tab.box().getAttribute('aria-label'), /^text /);
     assert.equal(labelField(tab), null);
     tab.close();
   }));
@@ -190,7 +190,7 @@ test('an image in a paragraph edited in place opens its own popover', () =>
     tab.open('img');
     assert.ok(imageField(tab, 'alt'), 'the popover');
     assert.equal(tab.el('p').hasAttribute('contenteditable'), false, 'the paragraph\'s box closed');
-    assert.match(tab.tucked().querySelector('.hrv-what').textContent, /^img/);
+    assert.match(tab.tucked().getAttribute('aria-label'), /^img/);
     tab.close();
   }));
 

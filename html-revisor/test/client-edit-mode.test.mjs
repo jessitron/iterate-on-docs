@@ -63,7 +63,7 @@ test('in edit mode, a directive\'s marker is ⌘\\ on its element: directive mod
     tab.click(tab.marker('p'));
     assert.equal(tab.mode(), 'directive mode');
     assert.ok(tab.box(), 'the box is in sight');
-    assert.match(tab.box().querySelector('.hrv-what').textContent, /^p /, 'on the paragraph');
+    assert.match(tab.box().getAttribute('aria-label'), /^p /, 'on the paragraph');
     assert.ok(tab.document.activeElement === tab.field(), 'focus in the directive');
     assert.match(tab.box().textContent, /say more/, 'the paragraph\'s thread');
     assert.equal(tab.el('h1').hasAttribute(EDITABLE), false, 'the heading\'s edit ends');
@@ -97,7 +97,7 @@ test('a click on a link in a paragraph puts the caret in the paragraph; the link
     const p = tab.el('p');
     assert.equal(p.getAttribute(EDITABLE), 'plaintext-only', 'the paragraph is in place');
     assert.ok(tab.document.activeElement === p);
-    assert.match(tab.tucked().querySelector('.hrv-what').textContent, /^p /, 'the box is the paragraph\'s');
+    assert.match(tab.tucked().getAttribute('aria-label'), /^p /, 'the box is the paragraph\'s');
     tab.key('\\', { metaKey: true });
     const bar = [...tab.box().querySelectorAll('.hrv-up-step')].map((b) => b.textContent);
     assert.deepEqual(bar, ['a', 'p'], 'the bar starts at the link, so you can step in to it');
@@ -145,7 +145,7 @@ test('⌘> in the text steps out: the box shows, on the scope around it', () =>
     tab.open('li');
     assert.ok(tab.key('>', { metaKey: true, shiftKey: true, code: 'Period' }, tab.el('li')));
     assert.ok(tab.box(), 'in sight');
-    assert.match(tab.box().querySelector('.hrv-what').textContent, /^ul/);
+    assert.match(tab.box().getAttribute('aria-label'), /^ul/);
     tab.close();
   }));
 
@@ -158,7 +158,7 @@ test('a click on a scope that isn\'t editable opens the box, in sight', () =>
     assert.ok(tab.document.activeElement === tab.field());
     tab.open('rect');
     assert.ok(tab.box());
-    assert.match(tab.box().querySelector('.hrv-what').textContent, /^rect/);
+    assert.match(tab.box().getAttribute('aria-label'), /^rect/);
     tab.close();
   }));
 

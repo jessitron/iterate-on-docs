@@ -229,7 +229,7 @@ test('the docket names the mode; a click on it, or m, switches it, and ⌥↓ st
   withServer(async (s) => {
     const tab = await openTab(s, 'page.html', { mode: 'edit' });
     const html = tab.document.documentElement;
-    assert.equal(tab.mode(), 'edit mode', 'a page opens in edit mode');
+    assert.equal(tab.mode(), 'edit mode', 'm took it to edit mode');
     assert.equal(html.getAttribute('data-hrv-mode'), 'edit');
     assert.ok(tab.key('m'));
     assert.equal(tab.mode(), 'directive mode');

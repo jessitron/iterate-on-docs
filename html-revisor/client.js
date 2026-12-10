@@ -219,10 +219,10 @@
 
   var hovered = null;
   var flashed = null;       // the element the docket just stepped to; its marks show for a moment
-  // The mode: edit mode, where a page opens, or directive mode. In edit mode a click on an
-  // editable scope edits it, and its tag's ✎ ⌘\ switches to directive mode; in directive mode a click
-  // opens the box on any scope (setDirecting).
-  var directing = false;
+  // The mode: directive mode, where a page opens, or edit mode. In directive mode a click
+  // opens the box on any scope, and the box's Edit ⌘\ switches to edit mode; in edit mode a click
+  // on an editable scope edits it, and its tag's ✎ ⌘\ switches back (setDirecting).
+  var directing = true;
   var hoverCrop = makeCrop('hrv-crop');
   var selectedCrop = makeCrop('hrv-crop hrv-selected');
 
@@ -1193,7 +1193,7 @@
     else if (box) {
       seatInPage();   // the field in the page stands in for the new element too
       seatText();     // and the text in place is the new element's
-      box.querySelector('.hrv-what').textContent = describe(elementFor(boxId));
+      box.setAttribute('aria-label', describe(elementFor(boxId)));
       box.hrvSyncActions();   // a scope that moved to a new ID has no commit to revert to
       syncBar();
     }
@@ -1576,7 +1576,7 @@
     if (plans.length) {
       if (hovered && !hovered.isConnected) hovered = null;
       if (flashed && !flashed.isConnected) flashed = null;
-      if (box && boxEl) box.querySelector('.hrv-what').textContent = describe(boxEl);
+      if (box && boxEl) box.setAttribute('aria-label', describe(boxEl));
     }
     return { count: plans.length, held: held.length };
   }
@@ -1977,6 +1977,20 @@
     Array.prototype.forEach.call(document.querySelectorAll('[' + HIDDEN + ']'), function (el) {
       el.removeAttribute(HIDDEN);
     });
+  }
+
+  // Edit, then ⌘\, at the top right of the box: a click is ⌘\, edit mode, the box tucked.
+  function toEditButton() {
+    var b = button();
+    b.className = 'hrv-btn hrv-quiet hrv-switch hrv-to-edit';
+    b.title = 'Edit this element (' + modeKey() + ')';
+    b.textContent = 'Edit ' + modeKey();
+    b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    b.addEventListener('click', function (e) {
+      e.stopPropagation();
+      setDirecting(false);
+    });
+    return b;
   }
 
   // ---- the editing tag ----
@@ -2923,14 +2937,13 @@
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-label', describe(el));
 
+    // The head: the icon, and at the right Edit ⌘\, which puts the element in its editing
+    // state: edit mode. An element with no editing state shows no Edit.
     var head = document.createElement('div');
     head.className = 'hrv-head';
-    var what = document.createElement('span');
-    what.className = 'hrv-what';
-    what.textContent = describe(el);
     var headIcon = icon();
     head.appendChild(headIcon);
-    head.appendChild(what);
+    if (hasEditingState(id)) head.appendChild(toEditButton());
     box.appendChild(head);
     var bar = document.createElement('div');
     bar.className = 'hrv-up';
@@ -3263,7 +3276,7 @@
   for (var id in directives) syncMarker(id);
   for (var t in threads) syncMarker(t);
   syncNotices(notices);
-  document.documentElement.setAttribute('data-hrv-mode', 'edit');
+  document.documentElement.setAttribute('data-hrv-mode', 'directive');
   updateDocket();
   listen();
 })();

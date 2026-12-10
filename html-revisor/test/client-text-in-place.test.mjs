@@ -101,7 +101,7 @@ test('a click in the text keeps the box where it is; a link there goes nowhere',
     link.dispatchEvent(click);
     assert.ok(tab.tucked() === box, 'the same box, on the paragraph');
     assert.ok(click.defaultPrevented, 'the link doesn\'t go');
-    assert.match(tab.tucked().querySelector('.hrv-what').textContent, /^p /);
+    assert.match(tab.tucked().getAttribute('aria-label'), /^p /);
     tab.close();
   }));
 

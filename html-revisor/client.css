@@ -189,9 +189,9 @@ td#hrv-stand-in, th#hrv-stand-in { padding: 0 !important; }
 :is(#hrv-layer, .hrv-layer) .hrv-box[data-side="above"]::before { bottom: calc(var(--hrv-notch-size) / -2); border-bottom-width: 1px; border-right-width: 1px; }
 :is(#hrv-layer, .hrv-layer) .hrv-box[data-side="right"]::before { left: calc(var(--hrv-notch-size) / -2); border-bottom-width: 1px; border-left-width: 1px; }
 :is(#hrv-layer, .hrv-layer) .hrv-box[data-side="left"]::before { right: calc(var(--hrv-notch-size) / -2); border-top-width: 1px; border-right-width: 1px; }
-/* The header names the element: the icon, the tag, the start of its text. */
+/* The header: the icon, and at the right Edit ⌘\, which goes to edit mode. */
 :is(#hrv-layer, .hrv-layer) .hrv-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-:is(#hrv-layer, .hrv-layer) .hrv-what { display: block; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:is(#hrv-layer, .hrv-layer) .hrv-head .hrv-to-edit { margin-left: auto; padding: 0; font-size: 12px; }
 /* The bar under the header: the element you hit, then each scope that holds it. Each one's tag
    is a step: hovered, its element wears hover's crop marks; clicked, the box moves to it. The
    box's own wears the accent rule under it. Hidden when nothing holds the element. */
