@@ -27,7 +27,7 @@ another loop. Commit your file's path alone, and never take another loop's commi
 ## Procedure
 
 0. Choose a git setup from `git.md` and begin it. **HTML:** Start. Commit the file.
-1. Tell the user to take their turn. Give them the link to the file (every interaction, so they don't have to scroll up looking for it). Make it a `vscode://file/<absolute path>` URL: a bare path or relative markdown link doesn't open from the terminal. Tell them to make any
+1. Tell the user to take their turn. Give them the link to the file (every interaction, so they don't have to scroll up looking for it). Tell them to make any
    edits they like, and to add `@AI: <command>` directives anywhere in the document.
    **HTML:** Hand off.
 2. Wait. The user's turn ends when they respond.
