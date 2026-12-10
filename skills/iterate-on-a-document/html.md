@@ -21,10 +21,10 @@ The server prints announcements to stdout on each change by the user. You can re
 
 Give the user the page URL instead of the file path. If you changed just one section, link them
 to that section: `<page URL>#<its id>`. Give the section an `id` if it has none. Tell them to reload the page. It
-opens in edit mode: a click on text edits it where it sits, `⌘/` switches it to its markdown
-and back, and `⌘\` (or the tag's `✎ ⌘\`) goes to directive mode on that element, where they
-write a directive. In directive mode a click on a block, a link, an image, or part of an SVG
-opens the box for a directive. `⌘>` moves out to what holds the element, and `⌘<` back in.
+opens in directive mode: a click on a block, a link, an image, or part of an SVG opens the box
+for a directive. `⌘>` moves out to what holds the element, and `⌘<` back in. The box's
+`Edit ⌘\` goes to edit mode on that element: they edit its text where it sits, `⌘/` switches
+it to its markdown and back, and `⌘\` (or the tag's `✎ ⌘\`) goes back to directive mode.
 Their directives and edits save into the file. They can also edit the file by hand.
 
 ## Tidy
