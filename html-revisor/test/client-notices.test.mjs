@@ -3,10 +3,7 @@
 // other tab tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { withServer, openTab, until } from './client-lib.mjs';
-
-// The agent's edit, as it makes one: text replaced in the file, IDs kept.
-const agentEdit = (s, from, to) => s.write('page.html', s.read('page.html').replace(from, to));
+import { withServer, openTab, until, agentEdit } from './client-lib.mjs';
 
 const stateOf = async (s) => (await fetch(`${s.base}/page.html`, { headers: { Accept: 'application/json' } })).json();
 
@@ -26,7 +23,7 @@ test('notices: a reload shows a mark on what changed since the last load, and th
     assert.deepEqual(marks(first), { tiles: [], crops: 0 }, 'the first load is what you saw');
     assert.ok(!changing(first), 'no changes: no row');
     first.close();
-    agentEdit(s, 'First paragraph', 'First paragraph, edited');
+    await agentEdit(s, 'First paragraph', 'First paragraph, edited');
     const tab = await openTab(s, 'page.html');
     const p = tab.idOf('p');
     assert.deepEqual(marks(tab), { tiles: [p], crops: 1 });
@@ -39,7 +36,7 @@ test('notices: a reload shows a mark on what changed since the last load, and th
 test('notices: the check tile sits in the marker\'s spot, and beside the marker when there is one', () =>
   withServer(async (s) => {
     (await openTab(s, 'page.html')).close();
-    agentEdit(s, 'First paragraph', 'First paragraph, edited');
+    await agentEdit(s, 'First paragraph', 'First paragraph, edited');
     const tab = await openTab(s, 'page.html');
     // No layout in the tab: every element sits at (100, 50), the layer at the origin.
     tab.window.HTMLElement.prototype.getBoundingClientRect = function () {
@@ -58,12 +55,12 @@ test('notices: the check tile sits in the marker\'s spot, and beside the marker 
     tab.close();
   }));
 
-test('notices: an edit on disk marks the open tab without a reload; the check tile acks it, and the other tab hears', () =>
+test('notices: an agent change marks the open tab without a reload; the check tile acks it, and the other tab hears', () =>
   withServer(async (s) => {
     const tab = await openTab(s, 'page.html');
     const other = await openTab(s, 'page.html');
     const p = tab.idOf('p');
-    agentEdit(s, 'First paragraph', 'First paragraph, edited');
+    await agentEdit(s, 'First paragraph', 'First paragraph, edited');
     await until(() => marks(tab).tiles.length === 1 && marks(other).tiles.length === 1);
     await until(() => tab.el('p').textContent === 'First paragraph, edited');
     assert.equal(tab.message(), '', 'the change shows: no reload');
@@ -77,11 +74,21 @@ test('notices: an edit on disk marks the open tab without a reload; the check ti
     other.close();
   }));
 
+test('notices: an edit to the file marks nothing in the open tab, and shows', () =>
+  withServer(async (s) => {
+    const tab = await openTab(s, 'page.html');
+    s.write('page.html', s.read('page.html').replace('First paragraph', 'First paragraph, edited'));
+    await until(() => tab.el('p').textContent === 'First paragraph, edited');
+    assert.deepEqual(marks(tab), { tiles: [], crops: 0 });
+    assert.deepEqual((await stateOf(s)).notices, []);
+    tab.close();
+  }));
+
 test('notices: the docket steps through the changes in page order, and its check acks them all', () =>
   withServer(async (s) => {
     (await openTab(s, 'page.html')).close();
-    agentEdit(s, '>Title<', '>Heading<');
-    agentEdit(s, '>two</li>', '>deux</li>');
+    await agentEdit(s, '>Title<', '>Heading<');
+    await agentEdit(s, '>two</li>', '>deux</li>');
     const tab = await openTab(s, 'page.html');
     assert.equal(changes(tab), '2 changes');
     const [up, down] = [...tab.layer.querySelectorAll('.hrv-step.hrv-row3')];
@@ -107,8 +114,8 @@ test('notices: the docket steps through the changes in page order, and its check
 test('notices: a click on the changes row goes to the first change, starts flipping, and leaves the mode', () =>
   withServer(async (s) => {
     (await openTab(s, 'page.html')).close();
-    agentEdit(s, '>Title<', '>Heading<');
-    agentEdit(s, '>two</li>', '>deux</li>');
+    await agentEdit(s, '>Title<', '>Heading<');
+    await agentEdit(s, '>two</li>', '>deux</li>');
     const tab = await openTab(s, 'page.html');
     const row = tab.layer.querySelector('.hrv-docket-main.hrv-row3');
     const down = tab.layer.querySelectorAll('.hrv-step.hrv-row3')[1];
@@ -128,8 +135,9 @@ test('notices: a click on the changes row goes to the first change, starts flipp
 test('notices: a directive takes the mark off its element, without a reload; your markdown save takes it off too', () =>
   withServer(async (s) => {
     (await openTab(s, 'page.html')).close();
-    agentEdit(s, 'First paragraph', 'First paragraph, edited');
-    s.write('page.html', s.read('page.html').replace('>Title<', '>Heading<').replace('>one<', '>uno<'));
+    await agentEdit(s, 'First paragraph', 'First paragraph, edited');
+    await agentEdit(s, '>Title<', '>Heading<');
+    await agentEdit(s, '>one<', '>uno<');
     const tab = await openTab(s, 'page.html');
     const [h1, p, li] = ['h1', 'p', 'li'].map((sel) => tab.idOf(sel));
     assert.deepEqual(marks(tab).tiles, [h1, p, li]);

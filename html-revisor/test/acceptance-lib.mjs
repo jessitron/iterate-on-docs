@@ -20,6 +20,18 @@ export const serverFile = path.join(here, '..', 'server.mjs');
 // server prints a telemetry line first and sends every test's spans out.
 export const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OTEL_|HRV_TELEMETRY)/.test(k)));
 
+// The agent's change through the server, as change.mjs makes it: read the scope with this ID
+// on the page at url, replace from (a string or a regex) with to in its HTML, and send it back. Only such a change
+// wears a mark; an edit to the file wears none.
+export async function agentEdit(url, id, from, to, because) {
+  const scope = await (await fetch(`${url}?scope=${id}`, { headers: { Accept: 'application/json' } })).json();
+  assert.ok(typeof from === 'string' ? scope.html.includes(from) : from.test(scope.html), `scope ${id} holds no ${from}: ${scope.html}`);
+  const change = { change: 'replace', id, version: scope.version, html: scope.html.replace(from, to), ...(because ? { because } : {}) };
+  const res = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
+  assert.equal(res.status, 200, await res.clone().text());
+  return res.json();
+}
+
 // Run fn with a live server whose root is a fresh copy of the fixtures. With no args the
 // server runs in this process, from createServer with replies on, and its console lines are the
 // log. With CLI args it runs as the CLI runs it: server.mjs in a child process, its stdout the log.

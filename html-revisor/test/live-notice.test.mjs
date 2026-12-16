@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fingerprint } from '../domain/bases.mjs';
 import { createServer } from '../server.mjs';
-import { here, withServer, idOf, directAndAnnounce } from './acceptance-lib.mjs';
+import { here, withServer, idOf, directAndAnnounce, agentEdit } from './acceptance-lib.mjs';
 
 // How long none() listens. No condition can show that a notice won't come, so this is a length,
 // the longest a notice takes: the file's watcher waits 100 ms for quiet, then reads. Write to
@@ -179,15 +179,32 @@ test('live notice: closing the server ends the streams and the watchers', async 
 const postAck = (s, name, body) =>
   fetch(s.base + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-test('notices: an agent edit on disk is a notice in the state and the page, until an ack, which every tab hears', () =>
+test('notices: an agent edit on disk is no notice', () =>
+  withServer(async (s) => {
+    const first = await s.page('page.html');
+    const p = idOf(first.document, 'p');
+    const tab = await listen(s, 'page.html');
+    await tab.next();
+    s.write('page.html', s.read('page.html').replace('First paragraph', 'First paragraph, edited').replace('</ul>', '<li>three</li></ul>'));
+    assert.equal((await tab.next()).cause, 'disk');
+    assert.deepEqual((await stateOf(s, 'page.html')).notices, []);
+    assert.deepEqual((await s.page('page.html')).notices, [], 'a reload shows none');
+    await agentEdit(s.base + 'page.html', p, 'edited', 'changed');
+    assert.deepEqual((await stateOf(s, 'page.html')).notices, [{ id: p, kind: 'changed' }], 'the agent\'s change through the server shows');
+    s.write('page.html', s.read('page.html').replace('changed', 'changed again').replace('>Title<', '>Heading<'));
+    assert.deepEqual((await stateOf(s, 'page.html')).notices, [{ id: p, kind: 'changed' }], 'a disk edit leaves the mark there and adds none');
+    tab.close();
+  }));
+
+test('notices: an agent change through the server is a notice in the state and the page, until an ack, which every tab hears', () =>
   withServer(async (s) => {
     const first = await s.page('page.html');
     assert.deepEqual(first.notices, [], 'the first load is what you saw');
     const p = idOf(first.document, 'p');
     const tabs = [await listen(s, 'page.html'), await listen(s, 'page.html')];
     for (const tab of tabs) await tab.next();
-    s.write('page.html', s.read('page.html').replace('First paragraph', 'First paragraph, edited'));
-    for (const tab of tabs) assert.equal((await tab.next()).cause, 'disk');
+    await agentEdit(s.base + 'page.html', p, 'First paragraph', 'First paragraph, edited');
+    for (const tab of tabs) assert.equal((await tab.next()).cause, 'agent');
     assert.deepEqual((await stateOf(s, 'page.html')).notices, [{ id: p, kind: 'changed' }]);
     assert.deepEqual((await s.page('page.html')).notices, [{ id: p, kind: 'changed' }], 'a reload shows it');
     const onDisk = s.read('page.html');
@@ -203,8 +220,11 @@ test('notices: an agent edit on disk is a notice in the state and the page, unti
 
 test('notices: ack all sees the page; a body that is neither ack nor Done is refused', () =>
   withServer(async (s) => {
-    await s.page('page.html');
-    s.write('page.html', s.read('page.html').replace('First paragraph', 'Uno').replace('>Title<', '>Heading<').replace('</ul>', '<li>three</li></ul>'));
+    const { document } = await s.page('page.html');
+    const url = s.base + 'page.html';
+    await agentEdit(url, idOf(document, 'p'), 'First paragraph', 'Uno');
+    await agentEdit(url, idOf(document, 'h1'), '>Title<', '>Heading<');
+    await agentEdit(url, idOf(document, 'ul'), '</ul>', '<li>three</li></ul>');
     const { notices } = await stateOf(s, 'page.html');
     assert.deepEqual(notices.map((n) => n.kind), ['changed', 'changed', 'new']);
     assert.deepEqual(await (await postAck(s, 'page.html', { ack: 'all' })).json(), { notices: [] });
@@ -214,8 +234,11 @@ test('notices: ack all sees the page; a body that is neither ack nor Done is ref
 
 test('notices: your directive takes the mark off its element and those around it; clearing one, or one written on disk, does not', () =>
   withServer(async (s) => {
-    await s.page('page.html');
-    s.write('page.html', s.read('page.html').replace('First paragraph', 'Uno').replace('>Title<', '>Heading<').replace('>one<', '>uno<'));
+    const loaded = await s.page('page.html');
+    const url = s.base + 'page.html';
+    await agentEdit(url, idOf(loaded.document, 'p'), 'First paragraph', 'Uno');
+    await agentEdit(url, idOf(loaded.document, 'h1'), '>Title<', '>Heading<');
+    await agentEdit(url, idOf(loaded.document, 'li'), '>one<', '>uno<');
     const page = await s.page('page.html');
     const [h1, p, li] = ['h1', 'p', 'li'].map((sel) => idOf(page.document, sel));
     assert.deepEqual(page.notices.map((n) => n.id), [h1, p, li]);
@@ -230,8 +253,10 @@ test('notices: your directive takes the mark off its element and those around it
 
 test('notices: your markdown save is no notice, and takes the mark off the scope you edited', () =>
   withServer(async (s) => {
-    await s.page('page.html');
-    s.write('page.html', s.read('page.html').replace('First paragraph', 'Uno').replace('>Title<', '>Heading<'));
+    const loaded = await s.page('page.html');
+    const url = s.base + 'page.html';
+    await agentEdit(url, idOf(loaded.document, 'p'), 'First paragraph', 'Uno');
+    await agentEdit(url, idOf(loaded.document, 'h1'), '>Title<', '>Heading<');
     const page = await s.page('page.html');
     const [h1, p] = ['h1', 'p'].map((sel) => idOf(page.document, sel));
     assert.deepEqual(page.notices, [{ id: h1, kind: 'changed' }, { id: p, kind: 'changed' }]);

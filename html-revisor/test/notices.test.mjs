@@ -7,7 +7,7 @@ import { normalize } from '../domain/format.mjs';
 import { ID } from '../domain/identity.mjs';
 import { baseOf } from '../domain/bases.mjs';
 import { readRevision, revise } from '../domain/revision.mjs';
-import { seenOf, noticesOf, explained, ack, absorb, directed } from '../domain/notices.mjs';
+import { seenOf, noticesOf, explained, ack, absorb, directed, overlook } from '../domain/notices.mjs';
 import { reviseByAgent } from '../domain/agent-change.mjs';
 
 const AI = '@AI';
@@ -236,4 +236,30 @@ test('your own markdown edit is seen, and takes the mark off the scope you edite
   const written = readRevision(revised.written);
   const after = absorb(seen, readRevision(agent), written, revised.answer.id, AI);
   assert.deepEqual(noticesOf(written, after, AI).map((n) => written.querySelector(`[${ID}="${n.id}"]`).localName), ['h1']);
+});
+
+test('an edit to the file around the server is no notice, and a mark already there stays', () => {
+  const [h1, p] = [idOf(PAGE, 'h1'), idOf(PAGE, 'section p')];
+  const seen = seenOf(readRevision(PAGE), AI);
+  // The agent changes the h1 through the server: you haven't seen it, and the server knows it.
+  const h1El = readRevision(PAGE).querySelector('h1');
+  const changed = reviseByAgent(PAGE, { change: 'replace', id: h1, version: baseOf(h1El, AI), html: `<h1 ${ID}="${h1}">Heading</h1>` }, AI).written;
+  const known = seenOf(readRevision(changed), AI);
+  assert.deepEqual(noticed(PAGE, changed, seen), [['h1', 'changed', h1]]);
+  // Then it edits the file: a paragraph reworded, the h1 again, a new list item.
+  const edited = normalize(changed.replace('One <strong>', 'Uno <strong>').replace('>Heading<', '>Heading, again<').replace('>c</li>', '>c</li><li>d</li>'));
+  const now = seenOf(readRevision(edited), AI);
+  const after = overlook(seen, known, now);
+  assert.deepEqual(noticed(PAGE, edited, after), [['h1', 'changed', h1]], 'the h1 keeps its mark; the rest is seen');
+  assert.equal(after.get(p).own, now.get(p).own);
+});
+
+test('an edit to the file inside a new element the agent added leaves its one mark', () => {
+  const p = idOf(PAGE, 'section p');
+  const seen = seenOf(readRevision(PAGE), AI);
+  const added = reviseByAgent(PAGE, { change: 'add', where: 'after', id: p, html: '<p>Added</p>' }, AI).written;
+  const known = seenOf(readRevision(added), AI);
+  const edited = normalize(added.replace('>Added<', '>Added, then edited<'));
+  const after = overlook(seen, known, seenOf(readRevision(edited), AI));
+  assert.deepEqual(kinds(noticed(PAGE, edited, after)), [['p', 'new']]);
 });

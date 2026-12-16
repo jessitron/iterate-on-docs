@@ -8,6 +8,9 @@
 // its section's, and a section's own content changes when a child goes or the children change
 // order. Directives, replies, element IDs, and layout are never content (as in bases.mjs).
 //
+// Only the agent's change through the server makes a notice. A change to the file around the
+// server, such as the agent's edit, counts as seen as the server reads it (overlook).
+//
 // A notice is a unit whose own content differs from what you saw ("changed"), or whose ID you
 // never saw ("new"). Only the outermost new unit carries one, and a new unit inside a changed
 // one carries none: the mark around it covers it. A unit added beside the ones you saw doesn't
@@ -144,6 +147,21 @@ export function directed(seen, document, id, author) {
   const covered = (unit) => [unit, ...unitsIn(unit).filter((u) => !seen.has(u.getAttribute(ID)) && !marked.has(u.getAttribute(ID))).flatMap(covered)];
   for (let unit = el; unit; unit = unit.parentElement?.closest(`[${ID}]`)) {
     if (marked.has(unit.getAttribute(ID))) record(next, covered(unit), author);
+  }
+  return next;
+}
+
+// A change to the file that came around the server, such as the agent's edit on disk: no mark.
+// known is the page as the server last knew it, as seenOf gives it; now, the page on disk. Every
+// unit the change made new or different counts as seen, except one that wears a mark already:
+// it keeps the content you saw, so its mark stays.
+export function overlook(seen, known, now) {
+  const next = new Map(seen);
+  for (const [id, unit] of now) {
+    const was = known.get(id);
+    if (was?.own === unit.own) continue;
+    if (was && seen.get(id)?.own !== was.own) continue;
+    next.set(id, unit);
   }
   return next;
 }

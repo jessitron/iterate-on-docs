@@ -1,4 +1,4 @@
-// Edit mode, where a page opens: a click on an editable scope puts it in its editing state (a
+// Edit mode (m, or the box's Edit ⌘\): a click on an editable scope puts it in its editing state (a
 // text scope's caret in place, any other scope's markdown in the page), and the box opens
 // tucked out of sight, with no pencil beside it: the editing tag's ✎ ⌘\, or ⌘\, shows the box in
 // directive mode. A click on a scope that isn't editable opens the box. A file of its own, so it runs beside the other tab tests.

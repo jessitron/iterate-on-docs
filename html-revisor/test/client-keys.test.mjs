@@ -4,10 +4,7 @@
 // so it runs beside the other tab tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { withServer, openTab, until } from './client-lib.mjs';
-
-// The agent's edit, as it makes one: text replaced in the file, IDs kept.
-const agentEdit = (s, from, to) => s.write('page.html', s.read('page.html').replace(from, to));
+import { withServer, openTab, until, agentEdit } from './client-lib.mjs';
 
 const stateOf = async (s) => (await fetch(`${s.base}/page.html`, { headers: { Accept: 'application/json' } })).json();
 
@@ -24,9 +21,9 @@ function press(tab, key, init = {}, target = tab.document.body) {
 // Three changes: the h1, the ul's own content (its class), and a li inside the ul.
 async function threeChanges(s) {
   (await openTab(s, 'page.html')).close();
-  agentEdit(s, '>Title<', '>Heading<');
-  agentEdit(s, /<ul( [^>]*)?>/, '<ul$1 class="list">');
-  agentEdit(s, '>two</li>', '>deux</li>');
+  await agentEdit(s, '>Title<', '>Heading<');
+  await agentEdit(s, /<ul( [^>]*)?>/, '<ul$1 class="list">');
+  await agentEdit(s, '>two</li>', '>deux</li>');
   const tab = await openTab(s, 'page.html');
   assert.equal(tiles(tab).length, 3);
   return tab;

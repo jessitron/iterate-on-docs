@@ -65,6 +65,13 @@
             <td>✓</td>
           </tr>
           <tr>
+            <td>Which changes wear a mark?</td>
+            <td>
+              Only the agent's change through the server, with <code>change.mjs</code>. An edit to the file shows in the open tab and wears no mark, unless the element it touched wears one already: that mark stays. The command is the agent's way to show you a change.
+            </td>
+            <td>✓</td>
+          </tr>
+          <tr>
             <td>Which element wears the mark?</td>
             <td>
               The innermost one whose own content changed: a reworded paragraph marks the paragraph and not its section. A new element wears one mark around the whole of it. <a href="#where">Where a change shows</a> has every shape.
@@ -149,6 +156,10 @@
           <tr>
             <td>You open the page for the first time since the server started</td>
             <td>The whole page. No marks.</td>
+          </tr>
+          <tr>
+            <td>The file changes around the server, as when the agent edits it</td>
+            <td>What the edit made, except in an element that wears a mark already.</td>
           </tr>
           <tr>
             <td>You save content in the directive box, or change a form field</td>

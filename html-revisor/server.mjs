@@ -14,7 +14,7 @@ import { markdownsOf, committedMarkdowns } from './domain/markdown-edits.mjs';
 import { announcementOf, fieldAnnouncementOf } from './domain/announcements.mjs';
 import { injectClient, tabStateOf } from './domain/served-page.mjs';
 import { readRevision, revise, answerOf, reviseThread, landed, CONTENT } from './domain/revision.mjs';
-import { seenOf, noticesOf, explained, ack, absorb, directed } from './domain/notices.mjs';
+import { seenOf, noticesOf, explained, ack, absorb, directed, overlook } from './domain/notices.mjs';
 import { KINDS, WHERE, readScope, reviseByAgent } from './domain/agent-change.mjs';
 import { catchUp } from './domain/catch-up.mjs';
 import { readText, readBytes, writeText, listDirectory, isDirectory, readCommitted, readClientAssets, watchFile } from './interface/files.mjs';
@@ -128,17 +128,29 @@ function boxSessions() {
 // What you have seen of each page, in memory: each unit's content as you last saw it
 // (domain/notices.mjs). The first read of a page takes it as seen, whole; your own changes
 // through the tab and your acks add to it. A restart forgets. Call these in the file's turn.
+// Only the agent's change through the server (change.mjs) makes a mark. The server keeps the
+// page as it last knew it, and a page on disk that differs from that changed around the server,
+// as when the agent edits the file: what that change made counts as seen.
 // notices(file, document): the notices on the page now, the page taken as seen if it's the first.
+// changed(file, before, after, id, because): the agent's change through the server, from before
+// to after, on scope id, for the reason because; it stays a mark until you see it.
 // saw(file, before, after, id): your change, from before to after, on element id.
 // acked(file, document, id): you've seen element id ("all": the page); gives the notices now.
 // directed(file, document, id): your directive on element id; its mark and those around it are
 // seen, not those inside; gives the notices now.
-// said(file, id, because): the agent's words for its change to scope id; none takes them away.
 function seenPages(author) {
   const pages = new Map();  // file -> seen
+  const known = new Map();  // file -> the page as the server last knew it, as seenOf gives it
   const becauses = new Map();  // file -> Map of scope ID -> the agent's words for its change
+  // The page on disk: a change since the server last knew it came around the server.
+  const reconcile = (file, document) => {
+    const now = inSpan('known', {}, () => seenOf(document, author));
+    if (!pages.has(file)) pages.set(file, now);
+    else if (known.has(file)) pages.set(file, overlook(pages.get(file), known.get(file), now));
+    known.set(file, now);
+  };
   const notices = (file, document) => {
-    if (!pages.has(file)) pages.set(file, inSpan('seen', {}, () => seenOf(document, author)));
+    reconcile(file, document);
     return inSpan('notices', {}, (span) => {
       const found = explained(noticesOf(document, pages.get(file), author), document, becauses.get(file) ?? new Map());
       becauses.set(file, found.becauses);
@@ -148,22 +160,27 @@ function seenPages(author) {
   };
   return {
     notices,
-    said(file, id, because) {
+    changed(file, before, after, id, because) {
+      reconcile(file, before);
+      known.set(file, inSpan('known', {}, () => seenOf(after, author)));
       const words = becauses.get(file) ?? new Map();
       if (because?.trim()) words.set(id, because.trim());
       else words.delete(id);
       becauses.set(file, words);
     },
     saw(file, before, after, id) {
-      if (pages.has(file)) inSpan('absorb', {}, () => pages.set(file, absorb(pages.get(file), before, after, id, author)));
+      reconcile(file, before);
+      inSpan('absorb', {}, () => pages.set(file, absorb(pages.get(file), before, after, id, author)));
       return notices(file, after);
     },
     acked(file, document, id) {
-      pages.set(file, ack(pages.get(file) ?? seenOf(document, author), document, id, author));
+      reconcile(file, document);
+      pages.set(file, ack(pages.get(file), document, id, author));
       return notices(file, document);
     },
     directed(file, document, id) {
-      if (pages.has(file)) inSpan('directed', {}, () => pages.set(file, directed(pages.get(file), document, id, author)));
+      reconcile(file, document);
+      inSpan('directed', {}, () => pages.set(file, directed(pages.get(file), document, id, author)));
       return notices(file, document);
     },
   };
@@ -492,7 +509,7 @@ function agentChangeShaped({ because, ...change }) {
 // agent can redo its change on top; HTML that can't go where it was sent is 400. Both are
 // {"ok": false, "error", …} and write nothing. Landed: {"ok": true, "id", "version", "ids"}.
 // The change isn't yours, so it stays a notice until you see it, and the notice carries the
-// agent's "because".
+// agent's "because". This is the one way a change gets a mark: an edit to the file gets none.
 async function putAgentChange(res, file, urlPath, { because, ...change }, { author, live, texts, seen }) {
   const span = trace.getActiveSpan();
   span?.updateName('PUT agent change');
@@ -507,7 +524,7 @@ async function putAgentChange(res, file, urlPath, { because, ...change }, { auth
   }
   await inSpan('write file', {}, () => writeText(file, revised.written));
   texts.keep(file, revised.written);
-  seen.said(file, revised.answer.id, because);
+  seen.changed(file, readRevision(onDisk, step), readRevision(revised.written, step), revised.answer.id, because);
   live.wrote(file, revised.written, 'agent', change.id);
   span?.setAttributes({ 'hrv.wrote': true, 'hrv.new.count': revised.answer.ids.length });
   sendJson(res, 200, revised.answer);

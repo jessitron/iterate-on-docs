@@ -11,10 +11,21 @@ import { fileURLToPath } from 'node:url';
 import { parseHTML } from '../vendor/linkedom.mjs';
 import './dom-inspect.mjs';   // a failing assert on a node prints one line, not the tree
 import { createServer } from '../server.mjs';
+import { agentEdit as agentChange } from './acceptance-lib.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const clientSource = fs.readFileSync(path.join(here, '..', 'client.js'), 'utf8');
 export const FAST = 10;   // how much faster the tab's timers run than a browser's
+
+// The agent's change through the server, as change.mjs makes it, on the innermost element of
+// page.html that holds from (a string or a regex). Only such a change wears a mark; an edit to
+// the file, s.write, wears none.
+export async function agentEdit(s, from, to) {
+  const { document } = parseHTML(s.read('page.html'));
+  const holds = (el) => (typeof from === 'string' ? el.outerHTML.includes(from) : from.test(el.outerHTML));
+  const holder = [...document.querySelectorAll('[data-hrv]')].filter(holds).at(-1);
+  await agentChange(`${s.base}/page.html`, holder.getAttribute('data-hrv'), from, to);
+}
 
 // A server on a fresh copy of the fixtures, in this process. s.down = true makes the tab's
 // fetches fail as a browser's do when the server is stopped. Replies are on unless
