@@ -34,8 +34,10 @@ another loop. Commit your file's path alone, and never take another loop's commi
 3. If the user says "good enough", "move on", or equivalent, stop. **HTML:** End. Then finish
    the git setup.
 4. Commit the user's edits as they are, before making any changes.
-5. Read the user's edits (`git log -1 -p -- <file>` shows them). Treat each as normative but not
-   complete: apply it to every other step or situation in the document where it fits.
+5. Read the user's edits: `git log -1 -p -w --word-diff -- <file>` shows them, ignoring
+   whitespace, so a rewrapped paragraph shows only the words that changed. Treat each as
+   normative but not complete: apply it to every other step or situation in the document
+   where it fits.
 6. Commit that generalization.
 7. Find every `@AI: <command>` directive in your document. Search that file, never the repo. **HTML:** Find directives.
    Group commands that belong together into batches.
