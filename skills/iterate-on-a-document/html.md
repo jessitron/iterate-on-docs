@@ -51,6 +51,10 @@ an input, a textarea's text, `selected` on an option. Each also prints an announ
 server's stdout. Read the answers from stdout, the HTML file, or `git diff`. Set starting values as in HTML. The
 form needs no `action` and no submit button.
 
+Keep a field's `<label>` to a few words that name the choice. A click on a label goes to its
+field, so its words can't be edited or take a directive. Put any explanation in its own element
+after the label: `<label><input type="checkbox"> Postgres</label> <span>We run it already.</span>`
+
 When the user should edit a group of elements as one piece, such as one person's part of a
 page, wrap the group in a `<section>` and give the section padding and a border:
 `section section { border: 1px solid; border-radius: 8px; padding: 16px 20px; }`. A click on
