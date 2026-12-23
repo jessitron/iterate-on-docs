@@ -72,3 +72,42 @@ for (const [key, name] of [['Meta+/', '⌘/'], ['Meta+Backslash', '⌘\\']]) {
       await until(async () => /\n\nSecond line$/.test(await page.locator('#hrv-in-page').inputValue()), 4000);
     }));
 }
+
+// Type a list at the end of the markdown in the page.
+async function typeList(page) {
+  await page.locator('#hrv-in-page').waitFor();
+  await page.keyboard.press('Meta+ArrowDown');
+  await page.keyboard.type('\n* apples\n* pears', { delay: 15 });
+}
+
+browserTest('a list typed in one paragraph’s markdown is a list, hidden behind the field until the edit ends', () =>
+  withBrowser(async ({ page, s }) => {
+    const id = await editParagraph(page, s);
+    await page.keyboard.press('Meta+/');
+    await typeList(page);
+    await until(() => /<li[^>]*>pears<\/li>/.test(s.read(PAGE)), 4000);
+    const list = page.locator('section#story ul');
+    await until(async () => (await list.count()) === 1 && (await list.locator('li').count()) === 2);
+    assert.equal(await list.isVisible(), false, 'the field shows it already');
+    await page.keyboard.press('Escape');
+    await until(() => list.isVisible());
+    assert.equal(await scope(page, id).isVisible(), true);
+    assert.doesNotMatch(s.read(PAGE), /\* apples/);
+  }));
+
+browserTest('the text back in place after a list, edited, and the markdown again: the list stays', () =>
+  withBrowser(async ({ page, s }) => {
+    await editParagraph(page, s);
+    await page.keyboard.press('Meta+/');
+    await typeList(page);
+    await until(() => /<li[^>]*>pears<\/li>/.test(s.read(PAGE)), 4000);
+    await page.keyboard.press('Meta+/');
+    await page.keyboard.type('Zed');
+    await until(() => /Zed/.test(s.read(PAGE)), 4000);
+    await page.keyboard.press('Meta+/');
+    await until(async () => /Zed/.test(await page.locator('#hrv-in-page').inputValue()), 4000);
+    await page.keyboard.type('Yak');
+    await until(() => /ZedYak|YakZed/.test(s.read(PAGE)), 4000);
+    await page.keyboard.press('Escape');
+    assert.equal((s.read(PAGE).match(/<li[^>]*>pears<\/li>/g) || []).length, 1);
+  }));

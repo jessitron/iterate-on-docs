@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { parse, serialize } from '../domain/canonical.mjs';
 import { ID, assignIds, elementById } from '../domain/identity.mjs';
 import { scopeElements } from '../domain/scopes.mjs';
+import { scopeMarkdown } from '../domain/to-markdown.mjs';
 import { saveMarkdown, settle, spillOf, spillIds, holderOf } from '../domain/markdown-edits.mjs';
 
 const page = '<html><head></head><body><h1>T</h1><p>one</p><p>two</p></body></html>';
@@ -22,6 +23,7 @@ function save(html, id, markdown, spill = []) {
   return { html: serialize(settled.document), id: holder, spill: spillIds(settled.nodes, holder), nodes: settled.nodes };
 }
 
+const bare = (html) => html.replace(/ data-hrv(-next)?="\d+"/g, '');
 const texts = (html) => [...parse(html).querySelectorAll('p')].map((p) => p.textContent.trim());
 
 function start() {
@@ -74,4 +76,44 @@ test('a spill that is not beside the scope is none: the server answers 412', () 
   assert.equal(spillOf(el, ['1']), null, 'the body is not a sibling');
   assert.equal(spillOf(el, [id]), null, 'nor is the scope itself');
   assert.deepEqual(spillOf(el, []), []);
+});
+
+test('a list typed under a paragraph’s text is a list beside it, and the paragraph keeps its ID', () => {
+  const { html, id } = start();
+  const once = save(html, id, 'one\nmore\n* a\n* b');
+  assert.match(once.html, /<p[^>]*>one<br>\s*more<\/p>\s*<ul[^>]*>\s*<li[^>]*>a<\/li>\s*<li[^>]*>b<\/li>\s*<\/ul>\s*<p[^>]*>two/);
+  assert.equal(once.id, id);
+  const twice = save(once.html, once.id, 'one\n* a\n* b\n* c', once.spill);
+  assert.equal(parse(twice.html).querySelectorAll('ul').length, 1, 'the next save replaces the list');
+  assert.equal(parse(twice.html).querySelectorAll('li').length, 3);
+  const back = save(twice.html, twice.id, 'one', twice.spill);
+  assert.equal(bare(back.html), bare(html), 'the list deleted, the file is as it was');
+  assert.equal(back.id, id);
+});
+
+test('a blank line in a paragraph’s markdown starts a paragraph that wears its class, not its id', () => {
+  const document = parse('<body><p class="lead" id="x">one</p></body>');
+  const nodes = saveMarkdown(document.querySelector('p'), 'one\n\ntwo');
+  assert.deepEqual(nodes.map((n) => [n.localName, n.className, n.id, n.textContent]), [['p', 'lead', 'x', 'one'], ['p', 'lead', '', 'two']]);
+});
+
+test('every keystroke saved on the way to a list gives the same file as one save at the end', () => {
+  for (const whole of ['one\n- a\n- b\n\nafter', '- a\n- b\n\nafter', '# one\n\n- a', '> one\n\nafter', '1. a\n2. b', 'one\n\n## two\n\nthree', '| a |\n| --- |\n| b |\n\nafter']) {
+    const { html, id } = start();
+    let at = { html, id, spill: [] };
+    for (let n = 1; n <= whole.length; n++) if (whole.slice(0, n).trim()) at = save(at.html, at.id, whole.slice(0, n), at.spill);
+    assert.equal(bare(at.html), bare(save(html, id, whole).html), JSON.stringify(whole));
+  }
+});
+
+test('text that looks like a list stays text, saved unchanged or edited', () => {
+  for (const html of ['<p>a<br>* b<br>- c<br>1. d</p>', '<p>a<br><br>b</p>']) {
+    const p = parse(`<body>${html}</body>`).querySelector('p');
+    const inner = p.innerHTML;
+    const [saved, ...rest] = saveMarkdown(p, scopeMarkdown(p));
+    assert.equal(saved.innerHTML, inner);
+    assert.equal(rest.length, 0);
+  }
+  const p = parse('<body><p>a<br>* b<br>- c<br>1. d</p></body>').querySelector('p');
+  assert.equal(saveMarkdown(p, `${scopeMarkdown(p)} more`).length, 1);
 });

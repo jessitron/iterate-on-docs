@@ -886,13 +886,15 @@
   var EDIT_MODE = 'edit mode', DIRECTIVE_MODE = 'directive mode';
   // ⌘\ (Ctrl+\ off a Mac) switches the mode from anywhere, typing or not; m does outside a text field.
   function modeKey() { return MAC ? '⌘\\' : 'Ctrl+\\'; }
-  // at: where a click landed ({x, y}), for the caret; with none, the caret goes at the end.
-  function setDirecting(on, at) {
+  // spot: where a click landed (spotUnder), for the caret; with none, the caret goes to the spot
+  // the box holds (hrvSpot): the click that opened it, or where the caret was as you left edit
+  // mode. With neither, it goes at the end.
+  function setDirecting(on, spot) {
     directing = on;
     document.documentElement.setAttribute('data-hrv-mode', on ? 'directive' : 'edit');
     if (box) {
       if (on) toDirecting();
-      else toEditing(at);
+      else toEditing(spot);
     }
     updateDocket();
   }
@@ -903,6 +905,7 @@
   }
 
   function toDirecting() {
+    box.hrvSpot = caretSpot() || box.hrvSpot;
     if (ask) ask.commit();   // an image's or a label's field saves and goes
     if (inPage) leavePage();
     finishText();
@@ -922,18 +925,18 @@
     schedulePosition();
   }
 
-  function toEditing(at) {
+  function toEditing(spot) {
     var id = boxId;
     if (!hasEditingState(id)) return;
+    spot = spot || box.hrvSpot;
     boxTucked = true;
     box.classList.add('hrv-tucked');
     syncMarker(id);
     seatText();
-    if (textEl && at) caretAt(textEl, at);
-    else if (textEl) caretAtEnd(textEl);
+    if (textEl) caretInText(spot);
     else if (isImage(id)) askImage();
     else if (isLabel(id)) askLabel();
-    else switchPlace();
+    else switchPlace(spot);
     schedulePosition();
   }
 
@@ -1179,6 +1182,7 @@
   function applyScope(id, data, session, sent) {
     var el = elementFor(id);
     var focused = el && el.contains(document.activeElement);
+    var spot = focused && el === textEl ? caretSpot() : null;   // the caret goes to the new element
     delete heldHtml[id];   // what this answer holds is newer
     if (el) replaceRun([el].concat((sent || []).map(elementFor).filter(Boolean)), fragmentFor(el, data.html));
     for (var k in data.markdowns) markdowns[k] = data.markdowns[k];
@@ -1197,6 +1201,7 @@
     else if (box) {
       seatInPage();   // the field in the page stands in for the new element too
       seatText();     // and the text in place is the new element's
+      if (spot && textEl) caretInText(spot);
       box.setAttribute('aria-label', describe(elementFor(boxId)));
       box.hrvSyncActions();   // a scope that moved to a new ID has no commit to revert to
       syncBar();
@@ -1214,7 +1219,9 @@
     heldHtml[id] = data;
     var c = box && boxId === id && box.hrvContent;
     if (c && !fieldTyped && typeof markdowns[id] === 'string') {
+      var spot = inPage ? caretSpot() : null;   // a new value sends the caret to the end
       c.field.value = markdowns[id];
+      if (inPage) caretInField(spot);
       fit(c.field);
       box.hrvSyncActions();
     }
@@ -1897,9 +1904,11 @@
     return inPage && id === boxId ? box.hrvContent.field : elementFor(id);
   }
 
-  function switchPlace() {
+  // spot: where the caret goes, for a click; with none, it stays at the words it was at.
+  function switchPlace(spot) {
     if (!box || !box.hrvContent || directing) return;   // directive mode edits nothing
     var field = box.hrvContent.field;
+    spot = spot || caretSpot();
     if (inPage) {
       if (!isTextScope(boxId)) return;   // its blocks have no text to edit in place
       leavePage();
@@ -1929,10 +1938,10 @@
     seatText();
     fit(field);
     box.hrvSyncActions();
-    if (textEl) caretAtEnd(textEl);
+    if (textEl) caretInText(spot);
     else {
       field.focus({ preventScroll: true });
-      field.setSelectionRange(field.value.length, field.value.length);
+      caretInField(spot);
     }
     schedulePosition();
   }
@@ -1969,8 +1978,16 @@
     if (!el) return;
     var seat = standIn || field;
     var typing = document.activeElement === field;
-    if (seat.nextSibling !== el) el.parentNode.insertBefore(seat, el);
-    el.setAttribute(HIDDEN, '');
+    // The field holds the markdown of its spill too, so the spill hides with the element. A
+    // spill can start before it, and the field goes before them all.
+    var stoodFor = [el].concat(((spills[boxId] || {}).ids || []).map(elementFor).filter(function (e) {
+      return e && e.parentNode === el.parentNode;
+    }));
+    var first = stoodFor.reduce(function (a, b) {
+      return a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? b : a;
+    });
+    if (seat.nextSibling !== first) first.parentNode.insertBefore(seat, first);
+    stoodFor.forEach(function (e) { e.setAttribute(HIDDEN, ''); });
     if (typing && document.activeElement !== field) field.focus({ preventScroll: true });
   }
 
@@ -2113,7 +2130,7 @@
   // With the box open on a text scope, its text edits where it sits: the element is
   // contenteditable="plaintext-only", so the browser keeps the caret, selection, undo,
   // spellcheck, and IME, pastes plain text, and leaves the inline markup alone. In edit mode the
-  // click opens the box tucked away and puts the caret where it landed (openBox's at); the
+  // click opens the box tucked away and puts the caret where it landed (openBox's spot); the
   // tag's ✎ ⌘\ shows the box in directive mode. Directive mode edits nothing: the
   // box shows, the directive takes focus, and the text stays as it was; a second click on it
   // switches to edit mode, the caret where it landed. A click in text in place moves the
@@ -2751,25 +2768,153 @@
     }
   }, true);
 
-  // The caret where a click landed. The element was no text to edit as the button went down,
-  // so the browser put no caret: find the place under the point, or else the end.
-  function caretAt(el, at) {
-    var range = null;
-    if (document.caretPositionFromPoint) {
-      var pos = document.caretPositionFromPoint(at.x, at.y);
-      if (pos) {
-        range = document.createRange();
-        range.setStart(pos.offsetNode, pos.offset);
+  // ---- the caret's spot ----
+  // A spot is a place in a text: {text, at, markdown}, where text is an element's text as the
+  // page has it or a scope's markdown, and at is an offset in it. The caret keeps its spot when
+  // the text under it changes: a click opens markdown in the page, ⌘/ switches, a save's answer
+  // comes. The two texts share their words, so the caret goes to the same word in the other one,
+  // as far into it.
+  var placed = null;        // {spot, text, at}: the spot the caret was last put for, and where it went
+
+  // What markdown holds that the page doesn't show, for hideSyntax: an image, a tag, a link's
+  // address, a stand-in, an entity. An escape or code comes first, and shows as it is.
+  var SYNTAX = /\\[^\n]|(`+|~{3,})[^]*?\1|(!\[(?:\\.|[^\]\\])*\]\((?:<[^>]*>|[^\s()]*)(?:\s+"(?:\\.|[^"\\])*")?\)|<[^>]*>|\]\((?:<[^>]*>|[^\s()]*)(?:\s+"(?:\\.|[^"\\])*")?\)|⟦[^⟧]*⟧|&#?[a-zA-Z0-9]+;)/g;
+
+  // The markdown with its syntax blank, each character in its place.
+  function hideSyntax(md) {
+    return md.replace(SYNTAX, function (all, ticks, syntax) { return syntax ? ' '.repeat(all.length) : all; });
+  }
+
+  // The words of a spot's text. An underscore parts them, since markdown escapes it.
+  function wordsOf(text, markdown) {
+    return Array.from((markdown ? hideSyntax(text) : text).matchAll(/[\p{L}\p{N}]+/gu), function (m) {
+      return { word: m[0], start: m.index, end: m.index + m[0].length };
+    });
+  }
+
+  // The words two texts share, in order, paired: their longest common subsequence.
+  function pairWords(a, b) {
+    var wide = b.length + 1;
+    var longest = new Uint16Array((a.length + 1) * wide);
+    for (var i = a.length - 1; i >= 0; i--) {
+      for (var j = b.length - 1; j >= 0; j--) {
+        longest[i * wide + j] = a[i].word === b[j].word ? longest[(i + 1) * wide + j + 1] + 1
+          : Math.max(longest[(i + 1) * wide + j], longest[i * wide + j + 1]);
       }
-    } else if (document.caretRangeFromPoint) {
-      range = document.caretRangeFromPoint(at.x, at.y);
     }
-    if (!range || !el.contains(range.startContainer)) return caretAtEnd(el);
-    el.focus({ preventScroll: true });
-    range.collapse(true);
-    var sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
+    var pairs = [];
+    for (i = 0, j = 0; i < a.length && j < b.length;) {
+      if (a[i].word === b[j].word) pairs.push([a[i++], b[j++]]);
+      else if (longest[(i + 1) * wide + j] >= longest[i * wide + j + 1]) i++;
+      else j++;
+    }
+    return pairs;
+  }
+
+  // The spot's offset in another text: by the nearest word both hold, past the characters
+  // beside it that are the same in both. The end stays the end; with no word shared, it's the end.
+  function offsetIn(spot, text, markdown) {
+    if (!spot || !/\S/.test(spot.text.slice(spot.at))) return text.length;
+    if (spot.text === text) return spot.at;
+    var at = spot.at, near = null, least = Infinity;
+    pairWords(wordsOf(spot.text, spot.markdown), wordsOf(text, markdown)).forEach(function (pair) {
+      var away = Math.max(pair[0].start - at, at - pair[0].end, 0);
+      if (away < least) { least = away; near = pair; }
+    });
+    if (!near) return text.length;
+    var from = near[0], to = near[1];
+    if (!least) return to.start + at - from.start;
+    var same = function (i, j) {
+      var c = spot.text.charAt(i), d = text.charAt(j);
+      return c === d || (/\s/.test(c) && /\s/.test(d));
+    };
+    var n = 0;
+    if (at > from.end) {
+      while (n < least && same(from.end + n, to.end + n)) n++;
+      return to.end + n;
+    }
+    while (n < least && same(from.start - 1 - n, to.start - 1 - n)) n++;
+    return to.start - n;
+  }
+
+  // The element's text nodes, each with its place in the element's text. A newline parts them,
+  // so words in two blocks, or on two sides of a mark, stay two.
+  function textRuns(el) {
+    var runs = [], at = 0;
+    inOrder(el).forEach(function (n) {
+      if (n.nodeType !== 3 || n.parentNode.closest('style, script, svg')) return;
+      runs.push({ node: n, start: at, end: at + n.data.length });
+      at += n.data.length + 1;
+    });
+    return runs;
+  }
+
+  function textOf(runs) {
+    return runs.map(function (r) { return r.node.data; }).join('\n');
+  }
+
+  // The spot of a DOM position (a node and an offset in it) in the element's text, or null.
+  function spotOf(el, node, offset) {
+    if (!node || !el.contains(node)) return null;
+    var runs = textRuns(el), text = textOf(runs), at = text.length;
+    if (node.nodeType === 3) {
+      var run = runs.filter(function (r) { return r.node === node; })[0];
+      if (!run) return null;
+      at = run.start + offset;
+    } else {
+      // Between an element's children: the start of the first text from there on.
+      var child = node.childNodes[offset];
+      var next = runs.filter(function (r) {
+        if (child) return r.node === child || child.compareDocumentPosition(r.node) & Node.DOCUMENT_POSITION_FOLLOWING;
+        return !node.contains(r.node) && node.compareDocumentPosition(r.node) & Node.DOCUMENT_POSITION_FOLLOWING;
+      })[0];
+      if (next) at = child ? next.start : Math.max(0, next.start - 1);
+    }
+    return { text: text, at: at, markdown: false };
+  }
+
+  // The spot under a click in the element. Take it before the page changes: a box that closes
+  // can move what was under the point.
+  function spotUnder(el, x, y) {
+    if (document.caretPositionFromPoint) {
+      var pos = document.caretPositionFromPoint(x, y);
+      return pos && spotOf(el, pos.offsetNode, pos.offset);
+    }
+    var range = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+    return range ? spotOf(el, range.startContainer, range.startOffset) : null;
+  }
+
+  // The caret's spot in what you edit: the field in the page, or the text in place. A caret
+  // that hasn't moved since it was put keeps the spot it was put for: a text that waits for a
+  // save's answer may lack the word you were at, and the answer brings it.
+  function caretSpot() {
+    var spot = null;
+    if (inPage) {
+      var field = box.hrvContent.field;
+      spot = { text: field.value, at: field.selectionEnd, markdown: true };
+    } else if (textEl) {
+      var sel = window.getSelection && window.getSelection();
+      spot = sel && sel.focusNode ? spotOf(textEl, sel.focusNode, sel.focusOffset) : null;
+    }
+    return spot && placed && placed.text === spot.text && placed.at === spot.at ? placed.spot : spot;
+  }
+
+  function caretInField(spot) {
+    var field = box.hrvContent.field;
+    var at = offsetIn(spot, field.value, true);
+    field.setSelectionRange(at, at);
+    placed = spot && { spot: spot, text: field.value, at: at };
+  }
+
+  function caretInText(spot) {
+    var runs = textRuns(textEl), text = textOf(runs);
+    var at = offsetIn(spot, text, false);
+    placed = spot && { spot: spot, text: text, at: at };
+    var run = runs.filter(function (r) { return at >= r.start && at <= r.end; })[0];
+    var sel = window.getSelection && window.getSelection();
+    if (at === text.length || !run || !sel) return caretAtEnd(textEl);
+    textEl.focus({ preventScroll: true });
+    sel.collapse(run.node, at - run.start);
   }
 
   // The caret at the end of the element's text, where focus lands when the text comes back.
@@ -2960,10 +3105,11 @@
   // hit: the element the bar starts from, when it isn't the box's own (a step keeps it).
   // tucked: edit mode's click on an editable scope. The box opens out of sight, its session
   // running, and the scope is in its editing state: a text scope's text in place with the caret
-  // where the click landed (at, {x, y}), any other scope's markdown in the page. The scope's
+  // where the click landed (spot), any other scope's markdown in the page, the caret at the
+  // same words. The scope's
   // tag's ✎ ⌘\ shows the box, in directive mode. Otherwise focus goes to the directive.
   // Open on the same element, a tucked box stays tucked, and the edit goes on.
-  function openBox(id, hit, at, tucked) {
+  function openBox(id, hit, spot, tucked) {
     if (box && boxId === id) {
       if (!boxTucked) box.querySelector('textarea.hrv-directive').focus();
       return;
@@ -3140,6 +3286,7 @@
       box.addEventListener(type, function (e) { e.stopPropagation(); });
     });
     boxTucked = !!tucked;
+    box.hrvSpot = spot || null;   // for ⌘\ to edit mode (toEditing)
     if (boxTucked) box.classList.add('hrv-tucked');
     layer.appendChild(box);
     applyBoxSize();
@@ -3153,10 +3300,10 @@
     positionCrop(selectedCrop, el);
     positionHover();
     if (boxTucked) {
-      if (textEl) return at ? caretAt(textEl, at) : caretAtEnd(textEl);
+      if (textEl) return caretInText(spot);
       if (isImage(id)) return askImage();
       if (isLabel(id)) return askLabel();
-      return switchPlace();
+      return switchPlace(spot);
     }
     ta.focus({ preventScroll: true });
     ta.setSelectionRange(ta.value.length, ta.value.length);
@@ -3303,17 +3450,19 @@
     // Directive mode, on the element the box is open on, where no smaller scope is: ⌘\ there,
     // the caret where the click landed. An element with no editing state keeps its box.
     if (directing && box && hit === boxId && hasEditingState(hit)) {
-      setDirecting(false, { x: e.clientX, y: e.clientY });
+      setDirecting(false, spotUnder(el, e.clientX, e.clientY));
       return;
     }
     var edit = directing ? null : editScope(el);
     current = edit || hit;
-    openBox(current, hit, { x: e.clientX, y: e.clientY }, !!edit);
+    openBox(current, hit, spotUnder(elementFor(current), e.clientX, e.clientY), !!edit);
   }, true);
 
   // The scope rules this script holds a copy of, for the tab test that holds them to the
   // domain's (client-scope-rules.test.mjs), until the server tells the tab.
   layer.hrvRules = { editable: isScope, textScope: isTextScope, markdownInPage: canGoInPage, switchesPlace: canSwitch };
+  // And where a spot's caret goes in another text (client-caret-spot.test.mjs).
+  layer.hrvOffsetIn = offsetIn;
 
   // ---- start ----
 

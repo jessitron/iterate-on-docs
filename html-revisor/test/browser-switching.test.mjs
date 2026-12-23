@@ -65,7 +65,7 @@ for (const mode of ['edit', 'directive']) {
       const tag = await look(page, '#hrv-layer .hrv-editing-mode');
       assert.equal(tag.text, 'Markdown');
 
-      await page.keyboard.press('Meta+ArrowRight');   // End scrolls the page on a Mac
+      await page.keyboard.press('Meta+ArrowDown');   // the end of the markdown; End scrolls the page on a Mac
       await page.keyboard.type(' **More.**');
       const saved = new RegExp(`<td data-hrv="${id}"[^>]*>\\s*One whose[^<]*<code[^>]*>p</code>[^]*?alone\\. <strong[^>]*>More\\.</strong>\\s*</td>`);
       await until(() => saved.test(s.read('switching.html')), 4000).catch(() => {

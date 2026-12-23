@@ -89,7 +89,22 @@ function fromMarkdown(el, markdown) {
   if (MARKDOWN_ITSELF.has(name)) return adopt(el, nodesOf(el, render(markdown)));
   if (name === 'li') return [shell(el, itemContent(el, markdown))];
   if (holdsParagraphs(el)) return [shell(el, nodesOf(el, render(markdown)))];
+  if (name === 'p' && saysBlocks(markdown) && !sameNodes([...el.childNodes], renderInline(markdown))) return besideParagraph(el, markdown);
   return [shell(el, nodesOf(el, renderInline(markdown)))];
+}
+
+// The blocks a paragraph's markdown says, where it says more than one paragraph: a blank line, a
+// list, a heading. They stand side by side, since a p can't hold them. Each p wears the
+// paragraph's attributes, so a class styles each one; the id goes on the first.
+function besideParagraph(el, markdown) {
+  let first = true;
+  return nodesOf(el, render(markdown)).filter(meaningful).map((n) => {
+    if (n.localName !== 'p') return n;
+    const p = shell(el, [...n.childNodes]);
+    if (!first) p.removeAttribute('id');
+    first = false;
+    return p;
+  });
 }
 
 // A list or table picked alone keeps its own attributes; an ol takes its start from the markdown.
@@ -309,6 +324,9 @@ export function sameNodes(prior, html) {
 // CommonMark with GFM tables. Raw HTML passes through, for what markdown can't say; a newline
 // is a <br> (A4). No linkify or typographer: what you type is what the file gets.
 const markdownIt = new MarkdownIt({ html: true, breaks: true });
+// No heading by underline: a save can go out as you type the first - of a list under a line, and
+// the line would turn into a heading.
+markdownIt.disable('lheading');
 // Links go to the file as written: no percent-encoding, no refusing a scheme. The pages are Jess's.
 markdownIt.validateLink = () => true;
 markdownIt.normalizeLink = (url) => url;
@@ -365,3 +383,14 @@ markdownIt.renderer.rules.link_open = (tokens, i, options, env, self) => {
 };
 export const render = (markdown) => markdownIt.render(markdown);
 export const renderInline = (markdown) => markdownIt.renderInline(markdown);
+// Whether the markdown says blocks a paragraph can't hold. HTML typed in it is no such block:
+// it stays in the paragraph, and the file splits it where it must (settle in markdown-edits.mjs).
+// The first block can take the scope's place, and then the next save reads the same markdown by
+// that element's rules. A list and a table read it as blocks; a heading, a quote, and a fence
+// don't, so markdown that starts with one stays the paragraph's text.
+const BLOCKS_AGAIN = new Set(['bullet_list_open', 'ordered_list_open', 'table_open']);
+function saysBlocks(markdown) {
+  const [first, ...rest] = markdownIt.parse(markdown, {}).filter((t) => t.level === 0 && t.nesting >= 0).map((t) => t.type);
+  if (rest.includes('html_block')) return false;
+  return BLOCKS_AGAIN.has(first) || (first === 'paragraph_open' && rest.length > 0);
+}

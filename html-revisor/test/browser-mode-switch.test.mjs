@@ -30,6 +30,7 @@ browserTest('⌘\\ from text in place: the text leaves place, the box shows besi
     await clickId(page, id);
     await until(async () => (await editable(page, id)) === 'plaintext-only');
     await page.keyboard.type('Typed ');
+    const left = await caret(page, id);
     await page.keyboard.press('Meta+Backslash');
     assert.equal(await mode(page), 'directive');
     assert.equal(await editable(page, id), null, 'the text is not in place');
@@ -47,7 +48,7 @@ browserTest('⌘\\ from text in place: the text leaves place, the box shows besi
     await until(async () => (await editable(page, id)) === 'plaintext-only');
     assert.equal(await focused(page), sel(id), 'the caret in the text');
     const c = await caret(page, id);
-    assert.ok(c && c.collapsed && c.after === '', `the caret at the end: ${JSON.stringify(c)}`);
+    assert.ok(c && c.collapsed && c.after.replace(/\s+/g, ' ').trim() === left.after.trim(), `the caret where it was, after the typed word: ${JSON.stringify([left, c])}`);
     assert.equal(await page.locator(BOX).count(), 0, 'the box tucked');
     assert.equal(await page.locator('#hrv-layer textarea.hrv-directive').inputValue(), 'a directive', 'the directive stays');
     assert.ok(await tagShows(page), 'the editing tag');
