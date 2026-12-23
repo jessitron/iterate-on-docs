@@ -48,6 +48,7 @@ test('an html PUT refuses a scope that isn\'t a text scope, blank text, and a ma
     assert.equal((await s.put('page.html', { id: ul, base: bases[ul], html: '<li>x</li>' })).status, 400);
     assert.equal((await s.put('page.html', { id: p, base: bases[p], html: '&nbsp;<br>' })).status, 400);
     assert.equal((await s.put('page.html', { id: p, base: bases[p], html: 'x', markdown: 'y' })).status, 400);
+    assert.equal((await s.put('page.html', { id: p, base: bases[p], markdown: 'x', paragraphs: true })).status, 400);
     assert.equal((await s.put('page.html', { id: p, base: bases[p], html: 'x', spill: ['3'] })).status, 400);
     assert.equal(s.read('page.html'), before);
   }));

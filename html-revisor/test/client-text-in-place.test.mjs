@@ -105,19 +105,60 @@ test('a click in the text keeps the box where it is; a link there goes nowhere',
     tab.close();
   }));
 
-test('Enter adds no line in a paragraph, and does in a pre', () =>
+test('Enter adds a line in a paragraph and a pre, and none in an item', () =>
+  withServer(async (s) => {
+    const tab = await openTab(s, 'page.html');
+    tab.edit('li');
+    const li = tab.el('li');
+    assert.ok(beforeInput(tab, li, 'insertLineBreak'));
+    assert.ok(beforeInput(tab, li, 'insertParagraph'));
+    assert.equal(beforeInput(tab, li, 'insertText'), false, 'typing goes on');
+    assert.ok(press(tab, li, 'Enter'));
+    for (const tag of ['p', 'pre']) {
+      tab.edit(tag);
+      const el = tab.el(tag);
+      assert.equal(beforeInput(tab, el, 'insertLineBreak'), false, tag);
+      assert.equal(press(tab, el, 'Enter'), false, tag);
+    }
+    tab.close();
+  }));
+
+test('lines typed in a paragraph save as <br>s while you edit, and as paragraphs in a div at Done, announced as one revision', () =>
   withServer(async (s) => {
     const tab = await openTab(s, 'page.html');
     tab.edit('p');
     const p = tab.el('p');
-    assert.ok(beforeInput(tab, p, 'insertLineBreak'));
-    assert.ok(beforeInput(tab, p, 'insertParagraph'));
-    assert.equal(beforeInput(tab, p, 'insertText'), false, 'typing goes on');
-    assert.ok(press(tab, p, 'Enter'));
-    tab.edit('pre');
-    const pre = tab.el('pre');
-    assert.equal(beforeInput(tab, pre, 'insertLineBreak'), false);
-    assert.equal(press(tab, pre, 'Enter'), false);
+    const id = p.getAttribute('data-hrv');
+    edit(tab, p, 'One\ntwo');
+    await until(() => tab.hint() === 'saved');
+    assert.match(s.read('page.html'), /One<br>\s*two/);
+    assert.ok(tab.el(`[data-hrv="${id}"]`) === p, 'the p stays under the caret');
+    tab.done();
+    await until(() => tab.el(`div[data-hrv="${id}"]`));
+    assert.deepEqual([...tab.el(`div[data-hrv="${id}"]`).children].map((c) => [c.localName, c.textContent]), [['p', 'One'], ['p', 'two']]);
+    await until(() => s.announcements().length === 1);
+    assert.equal(s.announcements()[0].revision.after, 'One\n\ntwo');
+    tab.close();
+  }));
+
+test('Done on the keystroke, and the paragraph opened again before the answer: the lines still become paragraphs', () =>
+  withServer(async (s) => {
+    const tab = await openTab(s, 'page.html');
+    const real = tab.context.fetch;
+    tab.context.fetch = async (...args) => {
+      const res = await real(...args);
+      await new Promise((r) => setTimeout(r, 50));
+      return res;
+    };
+    tab.edit('p');
+    const p = tab.el('p');
+    const id = p.getAttribute('data-hrv');
+    edit(tab, p, 'One\ntwo');
+    tab.done();
+    tab.edit(`[data-hrv="${id}"]`);
+    assert.equal(p.hasAttribute(EDITABLE), false, 'no text in place until the answer');
+    await until(() => tab.el(`div[data-hrv="${id}"]`));
+    assert.match(s.read('page.html'), /<p[^>]*>One<\/p>\s*<p[^>]*>two<\/p>/);
     tab.close();
   }));
 

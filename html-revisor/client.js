@@ -905,6 +905,7 @@
   function toDirecting() {
     if (ask) ask.commit();   // an image's or a label's field saves and goes
     if (inPage) leavePage();
+    finishText();
     if (saveTimer) saveNow();   // the last edit goes out as the element leaves its editing state
     seatText();
     if (boxTucked) {
@@ -1140,7 +1141,10 @@
     var body = { id: change.id, base: bases[change.id] || '' };
     if (change.kind === 'resolve') body.resolve = true;
     else if (change.kind === 'field') body.field = fieldValue(elementFor(change.id));
-    else if (change.kind === 'html') body.html = htmls[change.id];
+    else if (change.kind === 'html') {
+      body.html = htmls[change.id];
+      if (splitting[change.id]) body.paragraphs = true;
+    }
     else if (change.kind === 'attributes') body.attributes = attrs[change.id];
     else body[change.kind] = change.kind === 'markdown' ? edits[change.id] : (directives[change.id] || '');
     if (change.kind === 'directive') {
@@ -1312,6 +1316,7 @@
       if (change.kind === 'directive' && data.from) landedOn(change.id, data);
       if (change.kind === 'resolve') savedDirectives[change.id] = '';
       if (change.kind === 'markdown') applyScope(change.id, data, change.session, body.spill);
+      if (body.paragraphs) delete splitting[change.id];
       if (change.kind === 'html' || change.kind === 'attributes') tookHtml(change.id, data);
       if (data.notices) syncNotices(data.notices);
       if (change.span && typeof data.html === 'string') {
@@ -1340,6 +1345,7 @@
       endSpan(change.span, failed);
       saving = false;
       inFlight = null;
+      takeHeld();   // an answer that came after its text left place waited only for its own save to end
       // No answer: the next edit tries again. A refusal is an answer: the queue goes on.
       if (!unreachable) saveNow();
     });
@@ -1350,6 +1356,7 @@
   // says why once, and what you typed stays in the field to copy. Your directive still saves.
   // A save from no box (a field) says so and suggests a reload.
   function refused(change, error) {
+    if (change.kind === 'html') delete splitting[change.id];
     var inBox = box && change.session && boxOpened && change.session === boxOpened.session;
     if (!inBox) {
       boxStatus('not saved');
@@ -1788,6 +1795,7 @@
   function closeBox(by) {
     if (!box) return;
     if (ask) ask.commit();   // what the image's or label's field holds saves before Done
+    finishText();
     var id = boxId;
     var ta = box.querySelector('textarea.hrv-directive');
     setDirective(boxId, joinTurn(boxSent, ta.value));
@@ -1898,6 +1906,7 @@
     } else {
       var el = elementFor(boxId);
       if (!canGoInPage(boxId)) return;
+      finishText();
       wearElement(field, el);
       if (isCell(el)) {
         standIn = document.createElement(el.localName);
@@ -2109,17 +2118,19 @@
   // box shows, the directive takes focus, and the text stays as it was; a second click on it
   // switches to edit mode, the caret where it landed. A click in text in place moves the
   // caret, and the box stays. Each edit saves the element's inner HTML (an html PUT),
-  // which the server cleans (domain/html-edits.mjs). Enter adds no line, but in a pre. ⌘/ puts
+  // which the server cleans (domain/html-edits.mjs). Enter adds a line in a p, which becomes a
+  // paragraph when the edit is complete (finishText), and in a pre; nowhere else. ⌘/ puts
   // the markdown in the page in its place, as for any scope, and ⌘/ again brings the text back.
   // Escape and ⌘↵ close the box. One element at a time: the rest of the page doesn't change.
   var textEl = null;        // the element whose text is in place
   var heldHtml = {};        // id -> the answer to an html save, for the page once its text leaves place
+  var splitting = {};       // id -> true from the save that splits its lines into paragraphs until its answer
   var fieldTyped = false;   // you typed in the markdown field since the text was edited in place
 
   // The box's element is in place when it is a text scope and its markdown isn't in the page.
   // An element that leaves place takes the answer its last save held.
   function seatText() {
-    var want = box && !directing && !inPage && isTextScope(boxId) ? elementFor(boxId) : null;
+    var want = box && !directing && !inPage && !splitting[boxId] && isTextScope(boxId) ? elementFor(boxId) : null;
     if (textEl && textEl !== want) {
       textEl.removeAttribute('contenteditable');
       dropLinkAsk();
@@ -2188,14 +2199,47 @@
     schedulePosition();
     // Blank text is no save: to empty a scope, edit its markdown.
     if (textEl.textContent.replace(SPACE, '').replace(/ /g, '') === '' && !textEl.querySelector('img')) return;
-    htmls[boxId] = textEl.innerHTML;
+    htmls[boxId] = draftHtml(textEl);
     fieldTyped = false;
     if (boxRefused && boxRefused.markdown) return boxStatus('not saved');
     scheduleSave('html', boxId);
   });
 
-  // plaintext-only gives Enter as insertLineBreak. A paragraph, heading, or item takes no new
-  // line for now; a pre takes a newline. Formatting is ours (markText): formatBold and
+  // Enter in a p types a newline into its text. The file's own whitespace went as the text came
+  // in place (collapseSpace), so a newline there is one you typed, and a <br> is the file's.
+  // While you edit, each save sends the newlines as <br>s, and the p stays one element under the
+  // caret. When the edit is complete (the box closes, ⌘/, or ⌘\), one more save sends them as
+  // newlines with paragraphs: true, and the server makes a div with a p for each line, with this
+  // p's ID. Until its answer the text stays out of place: it's no p in the file any more.
+  function draftHtml(el) {
+    if (el.localName !== 'p' || el.textContent.indexOf('\n') < 0) return el.innerHTML;
+    var copy = el.cloneNode(true);
+    inOrder(copy).forEach(function (n) {
+      if (n.nodeType !== 3 || n.data.indexOf('\n') < 0) return;
+      n.data.split('\n').forEach(function (line, i) {
+        if (i) n.parentNode.insertBefore(document.createElement('br'), n);
+        if (line) n.parentNode.insertBefore(document.createTextNode(line), n);
+      });
+      n.remove();
+    });
+    return copy.innerHTML;
+  }
+
+  function finishText() {
+    if (!textEl || !box || textEl !== elementFor(boxId) || textEl.localName !== 'p') return;
+    if (textEl.textContent.indexOf('\n') < 0 || (boxRefused && boxRefused.markdown)) return;
+    if (!/\S/.test(textEl.textContent) && !textEl.querySelector('img')) return;
+    htmls[boxId] = textEl.innerHTML;
+    splitting[boxId] = true;
+    scheduleSave('html', boxId);
+  }
+
+  function takesLines(el) {
+    return el.localName === 'p' || el.localName === 'pre';
+  }
+
+  // plaintext-only gives Enter as insertLineBreak. A heading, an item, or a cell takes no new
+  // line for now. Formatting is ours (markText): formatBold and
   // formatItalic, should a browser send them, mark the text, and every other format* is refused.
   document.addEventListener('beforeinput', function (e) {
     if (!inText(e.target)) return;
@@ -2204,7 +2248,7 @@
       if (MARK_INPUTS[e.inputType]) markText(MARK_INPUTS[e.inputType]);
       return;
     }
-    if (textEl.localName === 'pre') return;
+    if (takesLines(textEl)) return;
     if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') e.preventDefault();
   });
 
@@ -2702,7 +2746,7 @@
       e.preventDefault();
       if (textEl.localName === 'a') askHostLink();
       else askLink();
-    } else if (e.key === 'Enter' && textEl.localName !== 'pre') {
+    } else if (e.key === 'Enter' && !takesLines(textEl)) {
       e.preventDefault();
     }
   }, true);

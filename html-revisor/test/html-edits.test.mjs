@@ -205,3 +205,45 @@ test('revise takes an html change: base checked, the answer a markdown save\'s',
   const refused = revise(text, { id: h1.getAttribute('data-hrv'), base: baseOf(h1, AUTHOR), html: '   ' }, 'html', AUTHOR);
   assert.ok(refused.refused);
 });
+
+// A p in a page, edited to html, the edit complete: the scope after, without element IDs.
+function finished(p, html, paragraphs = true) {
+  const document = parse(normalize(`<body>${p}</body>`));
+  const el = document.querySelector('body > *');
+  const id = el.getAttribute('data-hrv');
+  const saved = saveHTML(el, html, AUTHOR, { paragraphs });
+  if (saved.refused) return saved;
+  assert.equal(saved.el.getAttribute('data-hrv'), id, 'the scope keeps its ID');
+  const ids = [...saved.el.querySelectorAll('[data-hrv]')].map((e) => e.getAttribute('data-hrv'));
+  assert.equal(new Set([id, ...ids]).size, ids.length + 1, 'no ID twice');
+  return saved.el.outerHTML.replace(/ data-hrv="\d+"/g, '');
+}
+
+test('a completed edit makes each line typed in a p a paragraph in a div', () => {
+  const cases = [
+    ['<p>x</p>', 'one\ntwo', '<div><p>one</p><p>two</p></div>'],
+    ['<p>x</p>', 'one\n\n two \n', '<div><p>one</p><p>two</p></div>'],
+    ['<p>x</p>', 'one\n', '<p>one</p>'],
+    ['<p>x</p>', 'one<br>two', '<p>one<br>two</p>'],
+    ['<p>x</p>', 'one<br>two\nthree', '<div><p>one<br>two</p><p>three</p></div>'],
+    ['<p>x</p>', 'a <b>b\nc</b> d', '<div><p>a <strong>b</strong></p><p><strong>c</strong> d</p></div>'],
+    ['<p>x</p>', '<strong>a\n</strong>b', '<div><p><strong>a</strong></p><p>b</p></div>'],
+    ['<p class="lede" id="top">x</p>', 'one\ntwo', '<div id="top"><p class="lede">one</p><p class="lede">two</p></div>'],
+  ];
+  for (const [p, html, want] of cases) assert.equal(finished(p, html), want, html);
+  assert.ok(finished('<p>x</p>', '\n\n').refused, 'blank lines alone are no text');
+  assert.equal(finished('<h2>x</h2>', 'one\ntwo').startsWith('<h2>'), true, 'only a p splits');
+  assert.equal(finished('<p>x</p>', 'one\ntwo', false).startsWith('<p>'), true, 'only a completed edit splits');
+});
+
+test('the div takes the directive, and markup cut in two keeps its ID on the first piece', () => {
+  const document = parse(normalize('<body><p><!-- @AI: tighten -->see <a href="x.html">the page</a></p></body>'));
+  const p = document.querySelector('p');
+  const link = p.querySelector('a').getAttribute('data-hrv');
+  const { el } = saveHTML(p, `see <a href="x.html" data-hrv="${link}">the\npage</a>`, AUTHOR, { paragraphs: true });
+  assert.deepEqual(collectDirectives(document, AUTHOR), { [el.getAttribute('data-hrv')]: 'tighten' });
+  const links = [...el.querySelectorAll('a')];
+  assert.deepEqual(links.map((a) => [a.textContent, a.getAttribute('href')]), [['the', 'x.html'], ['page', 'x.html']]);
+  assert.equal(links[0].getAttribute('data-hrv'), link);
+  assert.notEqual(links[1].getAttribute('data-hrv'), link);
+});

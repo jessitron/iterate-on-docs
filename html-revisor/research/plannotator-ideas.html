@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Ideas raided from Plannotator</title>
+    <style>
+  body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2em auto; padding: 0 1em; line-height: 1.5; color: #222; }
+  h1 { font-size: 1.7em; margin-bottom: 0.2em; }
+  h2 { margin-top: 2em; border-bottom: 1px solid #ccc; padding-bottom: 0.2em; }
+  .lede { color: #555; }
+  .box { background: #f7f7f2; border-left: 4px solid #2a8a4a; padding: 0.6em 1em; margin: 1em 0; }
+  .question { background: #f4f0fa; border-left: 4px solid #b0309a; padding: 0.6em 1em; margin: 1em 0; }
+  code { background: #f1f1f1; padding: 0 3px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid #ddd; }
+  ol li, ul li { margin: 0.3em 0; }
+</style>
+  </head>
+  <body>
+    <h1>Ideas raided from Plannotator</h1>
+    <p class="lede">
+      What <a href="https://github.com/backnotprop/plannotator">backnotprop/plannotator</a>, a local browser app for reviewing what coding agents make, does that html-revisor could take. A record, not kept current. Research for Jess, 2026-12-23, from its README, its docs, and parts of its source at commit <code>3867b36</code>. Nobody ran it. It is open source, MIT or Apache 2.0.
+    </p>
+    <div class="box">
+      <strong>The difference that decides what fits.</strong> Plannotator reviews many kinds of thing (plans, Markdown, HTML, diffs, pull requests) and sends the agent a message about them. html-revisor has one kind of thing, an HTML page, and the page itself holds the directives and the edits. So its ways of <em>saying</em> something fit us, and its ways of <em>storing</em> it don't.
+    </div>
+    <section id="summary">
+      <h2>The haul</h2>
+      <p>
+        These are ideas, not plans. Jess likes the word diff and the whole-page directive, and finds a directive on selected words useful. The rest are maybes. The whole-page directive raised a bigger question, which has its own yak: rethink scopes as directive-only or editable, the whole page included.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Idea</th>
+            <th>What it would give us</th>
+            <th>Yak</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><a href="#word-diff">Word diff in place</a></td>
+            <td>A mark says which words changed, not only where</td>
+            <td>Show which words changed on a marked element</td>
+          </tr>
+          <tr>
+            <td><a href="#questions">Question cards</a></td>
+            <td>The agent asks in the page; you answer with a click</td>
+            <td>Custom components for input (already open)</td>
+          </tr>
+          <tr>
+            <td><a href="#quick-labels">Quick labels</a></td>
+            <td>The directives you type often, one key each</td>
+            <td>Quick directives</td>
+          </tr>
+          <tr>
+            <td><a href="#looks-good">Looks good</a></td>
+            <td>A way to say “leave this alone”</td>
+            <td>A “looks good” mark</td>
+          </tr>
+          <tr>
+            <td><a href="#whole-page">Whole-page comment</a></td>
+            <td>Somewhere to put a directive about the whole document</td>
+            <td>A directive on the whole page</td>
+          </tr>
+          <tr>
+            <td><a href="#passage">Comment on selected words</a></td>
+            <td>A directive about four words, not the paragraph</td>
+            <td>A directive on selected words</td>
+          </tr>
+          <tr>
+            <td><a href="#send">Send button</a></td>
+            <td>Hand over the turn from the page</td>
+            <td>Hand the agent the turn from the page</td>
+          </tr>
+          <tr>
+            <td><a href="#images">Pasted images</a></td>
+            <td>“Make it look like this,” with the picture</td>
+            <td>Paste an image into a directive</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    <section id="word-diff">
+      <h2>1. Word diff in place</h2>
+      <p>
+        <strong>Theirs:</strong> “Show changes” renders the new page with added words in <code>&lt;ins&gt;</code> and removed words in <code>&lt;del&gt;</code>. The code is one short pure function, <code>packages/core/html-diff.ts</code>. It splits both versions into tags, words, and spaces, diffs the two lists, and wraps only runs of text. Removed tags are dropped, so the result stays balanced.
+      </p>
+      <p>
+        <strong>Its limits:</strong> a change to a tag or an attribute shows nothing, and the words of a removed list land loose in whatever is around them. Both come from diffing the whole page at once.
+      </p>
+      <p>
+        <strong>Ours:</strong> crop marks say which element changed. Diffing one marked element at a time avoids most of their trouble with structure. The server would have to keep more: <code>domain/notices.mjs</code> keeps a fingerprint of each element as you last saw it, and a diff needs the content. The words should show in the tool's layer or for as long as you look, and never reach the file.
+      </p>
+      <p>
+        This is close to “view previous” in step 5 of <a href="../CONCURRENCY.html">CONCURRENCY</a>, and it answers part of the yak “the hover text needs to describe the change”.
+      </p>
+    </section>
+    <section id="questions">
+      <h2>2. Question cards</h2>
+      <p>
+        <strong>Theirs:</strong> the agent writes a question into its Markdown, and it shows as a card. It works in Markdown only; their docs say questions do not work on HTML pages. That leaves the gap open for us.
+      </p>
+      <ul>
+        <li>Three kinds: pick one, pick any, free text.</li>
+        <li>
+          A card holds the question, a sentence or two of context, an image if it helps, and a reason beside each choice.
+        </li>
+        <li>
+          The agent marks one choice <strong>Recommended</strong>, and <strong>Accept recommended</strong> takes it in one click.
+        </li>
+        <li>
+          You can always answer <strong>Other</strong>, add a note, or <strong>Skip</strong>. Skipped is an answer, and it differs from not answered yet.
+        </li>
+        <li>
+          Each card says Open, Answered, Skipped, or Settled. A count in the header jumps to the next open one.
+        </li>
+        <li>
+          The agent gets the answers with the open questions listed too, and hears when you took its recommendation.
+        </li>
+      </ul>
+      <p>
+        <strong>Ours:</strong> fields already save into the file and announce. A card could be plain HTML the agent writes, a <code>fieldset</code> of radios and a textarea, with the docket counting the open ones. What you said about Chopin's cards holds here too: the agent decides whether an answer is a decision, an instruction, or a request to change the question. “Other” and the note are where those arrive.
+      </p>
+    </section>
+    <section id="quick-labels">
+      <h2>3. Quick labels</h2>
+      <p>
+        <strong>Theirs:</strong> a configured list of short labels, applied to a selection without typing. <strong>Delete</strong> is its own action beside them.
+      </p>
+      <p>
+        <strong>Ours:</strong> a quick directive is a directive whose words are already written, such as “remove this”, “shorter”, or “draw this”. It saves as an ordinary <code>@AI:</code> comment, so the file format and the agent's side stay as they are.
+      </p>
+    </section>
+    <section id="looks-good">
+      <h2>4. Looks good</h2>
+      <p><strong>Theirs:</strong> a mark that records that a passage needs no change.</p>
+      <div class="question">
+        <p>
+          <strong>Open: should there be a “looks good” mark, and what does it do?</strong> A directive asks for something. Today you have no way to say “I like this, leave it as it is”, and an agent carrying out a directive elsewhere may rewrite the part you liked.
+        </p>
+        <ul>
+          <li>
+            <strong>A quick directive</strong> that says “looks good, keep this”. The agent reads it once and removes it, as with any directive. Cheap, and gone after one turn.
+          </li>
+          <li>
+            <strong>A lasting mark</strong> on the element, kept until you take it off. It protects the part for the whole iteration. It needs a new attribute, a look, cleanup, and a rule for what the agent does when it must change that part.
+          </li>
+          <li><strong>Neither:</strong> silence means it's fine.</li>
+        </ul>
+        <p>
+          <strong>Recommendation:</strong> the quick directive first. If you find yourself saying it twice about one element, build the lasting mark.
+        </p>
+      </div>
+    </section>
+    <section id="whole-page">
+      <h2>5. Whole-page comment</h2>
+      <p>
+        <strong>Theirs:</strong> a <strong>Comment</strong> button for feedback on the document as a whole.
+      </p>
+      <p>
+        <strong>Ours:</strong> body takes no directive, so “this is too long” has to go on some element it isn't about, or in chat. The docket could hold the button. The directive could sit as the first child of <code>&lt;body&gt;</code>, where the agent's grep finds it. That changes the decision in <a href="../SCOPES-DESIGN.html">SCOPES-DESIGN</a> that body takes none.
+      </p>
+    </section>
+    <section id="passage">
+      <h2>6. Comment on selected words</h2>
+      <p>
+        <strong>Theirs:</strong> select words, then comment. The selected text travels with the comment, so the agent knows which words you mean.
+      </p>
+      <p>
+        <strong>Ours:</strong> a directive belongs to an element. With words selected as the box opens, it could start with them quoted: <code>“three tiers”: say what they are</code>. The directive stays on its element, and the quote is only text, so nothing has to track a position as the page changes.
+      </p>
+    </section>
+    <section id="send">
+      <h2>7. Send button</h2>
+      <p>
+        <strong>Theirs:</strong> <strong>Send Feedback</strong> asks for another round, <strong>Approve</strong> ends it, and <strong>Approve with Notes</strong> ends it with something to carry forward. It warns you before dropping feedback you haven't sent.
+      </p>
+      <p>
+        <strong>Ours:</strong> you leave the page and tell the agent in the terminal. The docket could have a button that prints an Announcement for “your turn”, and another for “good enough”, which is when the skill runs cleanup. The skill in iterate-on-docs would have to watch for them, so this belongs with step 3b of the concurrency plan.
+      </p>
+    </section>
+    <section id="images">
+      <h2>8. Pasted images</h2>
+      <p>
+        <strong>Theirs:</strong> paste an image into a comment, and draw on it with a pen, arrow, or circle. It is stored as a temporary file, and the agent gets the path.
+      </p>
+      <p>
+        <strong>Ours:</strong> the same shape works: the server saves the image and the directive holds its path. Cleanup would need to remove it, and the image must stay out of commits. The drawing tools can wait.
+      </p>
+    </section>
+    <section id="leave">
+      <h2>What to leave there</h2>
+      <ul>
+        <li>
+          <strong>Anchors for HTML comments.</strong> They find an element again by selector, text, and path, because they don't write to the page. We put an ID in the file.
+        </li>
+        <li><strong>Their own version history.</strong> We have git.</li>
+        <li>
+          <strong>Code review, plan approval hooks, and a dozen agent integrations.</strong> A different product. If you want those, run Plannotator.
+        </li>
+        <li>
+          <strong>The Inbox,</strong> one window for messages from many agents. Its best part, questions that wait for you without holding the agent up, is in the question cards and in <a href="../REPLY-DESIGN.html">replies</a>.
+        </li>
+      </ul>
+    </section>
+    <section id="start">
+      <h2>If you pick these up</h2>
+      <p>
+        Quick directives are small and change little. The whole-page directive waits on rethinking scopes. Question cards may be worth the most: Plannotator doesn't have them for HTML, and your agents already put questions in these pages. The word diff needs the server to keep content, so design it along with step 5 of the concurrency plan.
+      </p>
+    </section>
+  </body>
+</html>

@@ -104,9 +104,10 @@ function reviseMarkdown(document, el, { id, markdown }, spilled, author, step) {
 }
 
 // Set a text scope's content to the HTML the tab edited in place (html-edits.mjs). The scope
-// keeps its ID, so the answer is a markdown save's, with no spill: {html, id, spill: []}.
-function reviseHTML(document, el, { id, html }, author, step) {
-  const saved = step('set html', () => saveHTML(el, html, author));
+// keeps its ID, so the answer is a markdown save's, with no spill: {html, id, spill: []}. With
+// paragraphs, a p that holds newlines becomes a div of paragraphs, with the p's ID.
+function reviseHTML(document, el, { id, html, paragraphs }, author, step) {
+  const saved = step('set html', () => saveHTML(el, html, author, { paragraphs }));
   if (saved.refused) return saved;
   const changed = around([saved.el]);
   return { document, changed, answer: { html: servedHTML([saved.el], author), id, spill: [] } };
@@ -119,7 +120,7 @@ function reviseAttributes(document, el, { id, attributes }, author, step) {
   return { document, changed: around([saved.el]), answer: { html: servedHTML([saved.el], author), id, spill: [] } };
 }
 
-// change: {id, base, directive, replies?, ancestors?} | {id, base, markdown, spill?} | {id, base, html}
+// change: {id, base, directive, replies?, ancestors?} | {id, base, markdown, spill?} | {id, base, html, paragraphs?}
 // | {id, base, attributes} | {id, base}, by kind: "directive", "markdown", "html" (a text scope's
 // inner HTML, edited in place, or an svg label's text), "attributes" (an image's alt and src, a
 // link's href), "resolve", or "field" (change.field: the field's value, as

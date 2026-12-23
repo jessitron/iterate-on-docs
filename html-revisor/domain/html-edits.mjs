@@ -162,7 +162,8 @@ function statedIds(root, inside) {
 // an element inside that kept its ID, or pairs with one that had it, keeps its attributes as the
 // file had them: editing text in place changes no attribute. Gives the scope's new element, or
 // {refused}: a scope whose text doesn't edit in place, or content with no text left.
-export function saveHTML(el, html, author) {
+// paragraphs: the edit is complete, and each newline typed in a p ends a paragraph (inParagraphs).
+export function saveHTML(el, html, author, { paragraphs = false } = {}) {
   const document = el.ownerDocument;
   if (el.localName === 'body' || !(textScope(el) || svgLabel(el)) || !scopeElements(document).includes(el)) {
     return { refused: 'an edit in place takes a text scope (a block holding only text and inline markup) or an svg label' };
@@ -172,14 +173,66 @@ export function saveHTML(el, html, author) {
     holder.innerHTML = html;
     if (holder.children.length) return { refused: 'an svg label takes text alone' };
   }
-  const root = el.cloneNode(false);
+  let root = el.cloneNode(false);
   root.innerHTML = html;
-  cleanEdit(root, author, { pre: el.localName === 'pre' });
+  const split = paragraphs && el.localName === 'p' ? inParagraphs(root, author) : null;
+  if (split) root = split;
+  else cleanEdit(root, author, { pre: el.localName === 'pre' });
   if (root.textContent.trim() === '' && !root.querySelector('img')) return { refused: 'an edit in place needs text: to empty a scope, edit its markdown' };
   const kept = takePlace(document, el, root, author);
   for (const [now, was] of kept) sameAttributes(now, was);
   assignIds(document);
   return { el: elementById(document, idOf(root)) };
+}
+
+// A p whose text holds newlines, as a div with a p for each line, cleaned; null when fewer than
+// two lines hold anything. The div stands for the scope: it takes the id attribute, and takePlace
+// gives it the element ID and the thread. Each p wears the rest of the p's attributes, so a class
+// styles each one as it styled the one. A <br> the file had stays a line break in its paragraph.
+function inParagraphs(p, author) {
+  const document = p.ownerDocument;
+  const made = linesOf([...p.cloneNode(true).childNodes]).map((nodes) => {
+    const one = p.cloneNode(false);
+    one.removeAttribute(ID);
+    one.removeAttribute('id');
+    one.append(...nodes);
+    return cleanEdit(one, author);
+  }).filter((one) => one.textContent.trim() !== '' || one.querySelector('img'));
+  if (made.length < 2) return null;
+  const div = document.createElement('div');
+  if (p.hasAttribute('id')) div.setAttribute('id', p.getAttribute('id'));
+  div.append(...made);
+  return div;
+}
+
+// The nodes in lines, cut at each newline in their text. An element a newline cuts goes on in
+// the next line as a copy: the first piece with anything in it keeps its IDs.
+function linesOf(nodes) {
+  const lines = [[]];
+  for (const n of nodes) {
+    const [first, ...rest] = cutAtNewlines(n);
+    lines.at(-1).push(...first);
+    lines.push(...rest);
+  }
+  return lines;
+}
+
+function cutAtNewlines(n) {
+  if (n.nodeType === 3) {
+    return n.data.split('\n').map((text) => (text === '' ? [] : [n.ownerDocument.createTextNode(text)]));
+  }
+  if (n.nodeType !== 1) return [[n]];
+  const lines = linesOf([...n.childNodes]);
+  if (lines.length === 1) return [[n]];
+  let cut = false;
+  return lines.map((line) => {
+    if (line.length === 0) return [];
+    const piece = n.cloneNode(false);
+    if (cut) for (const name of [ID, 'id']) piece.removeAttribute(name);
+    cut = true;
+    piece.append(...line);
+    return [piece];
+  });
 }
 
 // ---- Attributes ---------------------------------------------------------

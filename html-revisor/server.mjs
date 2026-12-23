@@ -459,7 +459,7 @@ async function putChange(req, res, file, urlPath, config) {
     }
     return config.inTurn(file, () => putReply(res, file, urlPath, change, config));
   }
-  const { id, base, directive, markdown, html, attributes, resolve, field, replies, spill, ancestors, session } = change ?? {};
+  const { id, base, directive, markdown, html, attributes, resolve, field, replies, spill, ancestors, paragraphs, session } = change ?? {};
   const isAttributes = attributes !== null && typeof attributes === 'object' && !Array.isArray(attributes);
   const kinds = [typeof directive === 'string' && 'directive', typeof markdown === 'string' && 'markdown', typeof html === 'string' && 'html', isAttributes && 'attributes', resolve === true && 'resolve', field !== undefined && 'field'].filter(Boolean);
   const ids = (list) => Array.isArray(list) && list.every((s) => typeof s === 'string' && s !== id);
@@ -467,8 +467,9 @@ async function putChange(req, res, file, urlPath, config) {
   const spillOk = spill === undefined || (kinds[0] === 'markdown' && ids(spill));
   const ancestorsOk = ancestors === undefined || (kinds[0] === 'directive' && ids(ancestors));
   const sessionOk = session === undefined || (['directive', 'markdown', 'html', 'attributes'].includes(kinds[0]) && typeof session === 'string' && session !== '');
-  if (typeof id !== 'string' || typeof base !== 'string' || kinds.length !== 1 || !repliesOk || !spillOk || !ancestorsOk || !sessionOk) {
-    throw new HttpError(400, 'body must look like {"id": "<id>", "base": "<base>", "directive": "text", "replies"?: <n>, "ancestors"?: ["<id>"], "session"?: "<box session>"}, or with "markdown": "…", "spill"?: ["<id>"], "session"?: "<box session>"; "html": "…", "session"?: "<box session>"; "attributes": {"<name>": "value"}, "session"?: "<box session>"; "resolve": true; or "field": <value> instead');
+  const paragraphsOk = paragraphs === undefined || (kinds[0] === 'html' && typeof paragraphs === 'boolean');
+  if (typeof id !== 'string' || typeof base !== 'string' || kinds.length !== 1 || !repliesOk || !spillOk || !ancestorsOk || !paragraphsOk || !sessionOk) {
+    throw new HttpError(400, 'body must look like {"id": "<id>", "base": "<base>", "directive": "text", "replies"?: <n>, "ancestors"?: ["<id>"], "session"?: "<box session>"}, or with "markdown": "…", "spill"?: ["<id>"], "session"?: "<box session>"; "html": "…", "paragraphs"?: true, "session"?: "<box session>"; "attributes": {"<name>": "value"}, "session"?: "<box session>"; "resolve": true; or "field": <value> instead');
   }
   return config.inTurn(file, () => applyChange(res, file, urlPath, change, kinds[0], config));
 }
