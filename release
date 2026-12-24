@@ -28,6 +28,13 @@ if [ -n "$(git status --porcelain)" ]; then
   echo "release: uncommitted changes; commit them first" >&2; git status --short >&2; exit 1
 fi
 
+# No release tag at all means this is the first release: go ahead.
+if latest=$(git describe --tags --abbrev=0 --match 'v[0-9]*' main 2>/dev/null) &&
+  [ "$(git rev-list --count "$latest..main")" = 0 ]; then
+  echo "release: no commits since $latest; nothing released" >&2
+  echo "release: if $latest isn't pushed yet, run: git push origin main $latest" >&2; exit 1
+fi
+
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 if ! (cd html-revisor && npm test --silent) > "$log" 2>&1; then

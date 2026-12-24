@@ -62,7 +62,8 @@ release bumps it. From a clean `main`:
 ./release --push     # also push main and the tag to GitHub
 ```
 
-It runs the HTML server's tests first.
+It refuses if there are no commits since the latest release tag, and it runs the HTML server's
+tests before releasing.
 
 ## Where is everything?
 
