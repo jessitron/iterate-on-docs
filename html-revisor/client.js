@@ -954,9 +954,11 @@
   }, true);
 
   // m switches the mode, unless you're typing somewhere or hold a modifier: a page key, as c and
-  // d are.
-  document.addEventListener('keydown', function (e) {
-    if (e.key !== 'm' || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.isComposing) return;
+  // d are. A page can have hotkeys of its own, and those win: the page keys listen on the window,
+  // where a key arrives after the page's scripts have heard it, and leave one the page took
+  // (preventDefault).
+  window.addEventListener('keydown', function (e) {
+    if (e.defaultPrevented || e.key !== 'm' || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.isComposing) return;
     var t = e.target;
     if (t instanceof Element && (t.isContentEditable || t.closest('input, textarea, select'))) return;
     e.preventDefault();
@@ -977,7 +979,8 @@
   // go to the next change, ↑ and p to the previous, space takes the mark off, and Enter takes it
   // off and goes to the next. Escape, a click anywhere else, or no changes left ends it, and the
   // page has its keys back. With no box open, c starts at the first change and d steps to the
-  // next directive. None of these with a modifier held, or while you type in the page.
+  // next directive. None of these with a modifier held, while you type in the page, or when the
+  // page took the key.
   var flipping = false;
   document.addEventListener('click', function (e) {
     if (!(e.target instanceof Element && e.target.closest('.hrv-row3'))) flipping = false;
@@ -990,8 +993,8 @@
     step(1, null, noticeElements);
   }
 
-  document.addEventListener('keydown', function (e) {
-    if (box || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  window.addEventListener('keydown', function (e) {
+    if (e.defaultPrevented || box || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     var t = e.target;
     if (t instanceof Element && (t.isContentEditable || t.closest('input, textarea, select'))) return;
     var changes = noticeElements().length > 0;

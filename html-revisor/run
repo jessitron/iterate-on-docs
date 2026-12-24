@@ -3,4 +3,13 @@
 # Given a file, it formats it and prints its URL. Defaults to the directory you run this from.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+
+# Telemetry settings come from this repo's .be, when there is one and with-be is on PATH. An
+# endpoint already in the environment wins. with-be reads the .be of the repo it stands in, so
+# stand here for that, then go back: the arguments may be relative to where you ran this.
+if [ -z "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ] && (cd "$here" && with-be true) >/dev/null 2>&1; then
+  from="$PWD"
+  cd "$here"
+  exec with-be bash -c 'cd "$1" && shift && exec node "$@"' run "$from" "$here/server.mjs" "$@"
+fi
 exec node "$here/server.mjs" "$@"

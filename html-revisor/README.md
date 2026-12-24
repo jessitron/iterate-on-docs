@@ -47,7 +47,7 @@ HRV_TELEMETRY=1 OTEL_EXPORTER_OTLP_ENDPOINT=https://api.honeycomb.io OTEL_EXPORT
 
 `HRV_TELEMETRY` turns on OpenTelemetry traces; without it the server sends nothing, even with `OTEL_*` variables set (Claude Code reads those for its own telemetry, so they can leak into a server an agent starts). Once it's on, the standard variables say where spans go: `OTEL_EXPORTER_OTLP_ENDPOINT` (default `http://localhost:4318`), `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` (default `html-revisor`, which is the Honeycomb dataset), `OTEL_RESOURCE_ATTRIBUTES`. A failed export prints `telemetry export failed` on stderr.
 
-To take these from `.be`, `with-be ./run`. `with-be` is in Jess's dotfiles, `bin/`: it runs a command with the variables from `.be` at the repo root (in a worktree, the main checkout's).
+`./run` takes these from this repo's `.be`, whatever directory you run it from, unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set already. It does that through `with-be`, in Jess's dotfiles, `bin/`, which runs a command with the variables from `.be` at the repo root (in a worktree, the main checkout's). Without `with-be` or a `.be`, the environment stands as it is. `node server.mjs` skips `.be`.
 
 What it traces:
 
@@ -243,7 +243,7 @@ Open `SCOPES-DESIGN.html` in a browser (see [Try it](#try-it)). A page opens in 
 - [ ] With two tabs on one page, a directive typed in one shows its marker in the other.
 - [ ] Edit an element's text on disk: it shows without a reload, and wears no mark.
 - [ ] Change an element's text with `node change.mjs … replace`: it takes green crop marks and a check tile left of its first line (beside its marker, if it has a directive), without a reload, and the docket shows "1 change". Reload: the mark stays. Click the check: the mark goes, in the other tab too. Change it again and type a directive on it: the mark goes as the directive saves. Add a section with `change.mjs … add`: one mark, on the section. ↑ and ↓ on the changes row step through them; its check takes every mark off.
-- [ ] Change a list item and its list on disk, and a heading above. The changes row's ↓ steps the heading, the item, then the list: inner changes first. After a click on the row's ↑ or ↓, or a click on the row itself or `c` (both start at the first change, and leave the mode as it was), ↓ and `n` step to the next change and ↑ and `p` to the previous; space takes the mark off and stays; Enter takes it off and steps to the next. Enter on the list takes the item's mark too. Escape, a click elsewhere, or no changes left gives the keys back to the page. `d` steps to the next directive. None of these keys work with a box open, in a text field, with ⌘, Ctrl, ⌥ or Shift held.
+- [ ] Change a list item and its list on disk, and a heading above. The changes row's ↓ steps the heading, the item, then the list: inner changes first. After a click on the row's ↑ or ↓, or a click on the row itself or `c` (both start at the first change, and leave the mode as it was), ↓ and `n` step to the next change and ↑ and `p` to the previous; space takes the mark off and stays; Enter takes it off and steps to the next. Enter on the list takes the item's mark too. Escape, a click elsewhere, or no changes left gives the keys back to the page. `d` steps to the next directive. None of these keys work with a box open, in a text field, with ⌘, Ctrl, ⌥ or Shift held, or when the page's own script took the key (`preventDefault`).
 - [ ] In dark mode the box, markers and docket look the same as in light mode: one material.
 
 ## The agent's command
