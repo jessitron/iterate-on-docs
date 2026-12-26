@@ -83,6 +83,13 @@ unreleased commits here, and how far each user-level install lags the latest rel
 `deploy` script replaces this directory and commits here. Don't edit the copy. A deploy is not a
 release: run `./release` afterward to ship it.
 
+## Telemetry from the HTML server
+
+`html-revisor/run`, which the skill starts, reads a `.be` file at the plugin root if there is one:
+`export` lines, kept out of git. Set `HRV_TELEMETRY=1` and the `OTEL_*` variables there to send
+traces (html-revisor's README, "Telemetry"). An install copies `.be` into the plugin cache, so
+after you change it, update the installs. The copy is keyed by version: it takes a release.
+
 ## Images for the README
 
 An install copies everything on `main` into the plugin cache, so images stay off `main`. They

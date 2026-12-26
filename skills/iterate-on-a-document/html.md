@@ -10,7 +10,8 @@ While you're writing an HTML document, here are some tips:
 
 ## Start
 
-Run in the background: `node ../../html-revisor/server.mjs <file> --port 0`. It formats the file
+Run in the background: `../../html-revisor/run <file> --port 0` (without bash,
+`node ../../html-revisor/server.mjs` with the same arguments). It formats the file
 (the same as Tidy, below) and prints `html-revisor: <page URL> serving <dir>`. The commit that
 follows holds the formatting, so later diffs show only the user's changes. If formatting fails,
 the server exits 1 with `<file>: <problem>` on stderr; fix that and start it again.
