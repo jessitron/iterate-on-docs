@@ -1054,7 +1054,7 @@
       name: name, kind: kind,
       traceId: parent ? parent.traceId : randomHex(16), spanId: randomHex(8),
       parentSpanId: parent ? parent.spanId : undefined,
-      start: clock(), attributes: attributes || {}, events: []
+      start: clock(), attributes: attributes || {}, text: {}, events: []
     };
   }
 
@@ -1063,8 +1063,13 @@
     if (span && !span.end) span.events.push({ name: name, time: clock(), attributes: attributes || {} });
   }
 
-  // Honeycomb caps a string attribute at 64 KB; the length attribute beside it keeps the full count.
-  function capped(s) { return s.length > 50000 ? s.slice(0, 50000) : s; }
+  // The page's words on a span, or yours. They go in text, apart from attributes: the server drops
+  // text unless HRV_TELEMETRY_TEXT=1. The length is an attribute, and always goes. Honeycomb caps
+  // a string attribute at 64 KB; the length keeps the full count.
+  function setText(span, name, s) {
+    span.text[name] = s.length > 50000 ? s.slice(0, 50000) : s;
+    span.attributes[name + '.length'] = s.length;
+  }
 
   // Ending a span twice keeps the first end.
   function endSpan(span, error) {
@@ -1121,21 +1126,18 @@
     a['hrv.quiet.ms'] = span.start - change.lastEdit;
     if (el) {
       a['hrv.element'] = el.localName;
-      a['hrv.html.before'] = capped(el.outerHTML);
-      a['hrv.html.before.length'] = el.outerHTML.length;
+      setText(span, 'hrv.html.before', el.outerHTML);
     }
-    if (change.kind === 'html' || change.kind === 'attributes') a['hrv.directive'] = capped(savedDirectives[change.id] || '');
+    if (change.kind === 'html' || change.kind === 'attributes') setText(span, 'hrv.directive', savedDirectives[change.id] || '');
     if (change.kind === 'resolve' || change.kind === 'field' || change.kind === 'html' || change.kind === 'attributes') return span;
     var markdown = change.kind === 'markdown';
     if (markdown) a['hrv.reverted'] = !!change.reverted;
     var before = (markdown ? markdowns[change.id] : savedDirectives[change.id]) || '';
     var after = (markdown ? edits[change.id] : directives[change.id]) || '';
-    a['hrv.' + change.kind + '.before'] = capped(before);
-    a['hrv.' + change.kind + '.before.length'] = before.length;
-    a['hrv.' + change.kind + '.after'] = capped(after);
-    a['hrv.' + change.kind + '.after.length'] = after.length;
+    setText(span, 'hrv.' + change.kind + '.before', before);
+    setText(span, 'hrv.' + change.kind + '.after', after);
     // The scope's directive once this save lands, so every save shows what was asked of the scope.
-    a['hrv.directive'] = capped(markdown ? savedDirectives[change.id] || '' : after);
+    setText(span, 'hrv.directive', markdown ? savedDirectives[change.id] || '' : after);
     return span;
   }
 
@@ -1329,10 +1331,7 @@
       if (body.paragraphs) delete splitting[change.id];
       if (change.kind === 'html' || change.kind === 'attributes') tookHtml(change.id, data);
       if (data.notices) syncNotices(data.notices);
-      if (change.span && typeof data.html === 'string') {
-        change.span.attributes['hrv.html.after'] = capped(data.html);
-        change.span.attributes['hrv.html.after.length'] = data.html.length;
-      }
+      if (change.span && typeof data.html === 'string') setText(change.span, 'hrv.html.after', data.html);
       // The file changed since this tab last saw it: catch up on what else changed. The page
       // shows the save's file only when the save was the one change since what it showed.
       if (data.before !== version) addRefresh(null);

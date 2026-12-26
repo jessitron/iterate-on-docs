@@ -72,6 +72,9 @@
       <p>
         The server tells the page that telemetry is on, and only then does the browser record spans. A failed export prints <code>telemetry export failed</code> on the server's stderr.
       </p>
+      <p>
+        The words in your pages stay on your machine unless you also set <code>HRV_TELEMETRY_TEXT=1</code>. Without it, a save's span carries the length of each text and not the text. Page paths go either way.
+      </p>
     </section>
     <section>
       <h2>One save, as a trace</h2>
@@ -140,7 +143,10 @@
               <code>hrv.reverted</code> on markdown saves: true when this save carries a Revert. Revert types the committed markdown into the field, so it counts as one more edit, and <code>hrv.markdown.before</code> is what it threw away.
             </li>
             <li>
-              <code>hrv.directive</code> on both kinds: the scope's directive once the save lands
+              <code>hrv.directive</code> on both kinds: the scope's directive once the save lands, with its <code>.length</code>
+            </li>
+            <li>
+              The HTML, markdown, and directive texts go only with <code>HRV_TELEMETRY_TEXT=1</code>; their lengths always go
             </li>
             <li>
               <code>hrv.box.session</code>: one ID per box opened, shared by its saves and its <code>done</code>

@@ -23,7 +23,7 @@ import {
   wants, openEventStream,
 } from './interface/http.mjs';
 import { announce } from './interface/stdout.mjs';
-import { trace, inSpan, step, requestSpan, startTelemetry, recordBrowserSpans, spanTime } from './interface/telemetry.mjs';
+import { trace, inSpan, step, requestSpan, startTelemetry, sendsText, recordBrowserSpans, spanTime } from './interface/telemetry.mjs';
 
 export function parseArgs(argv) {
   const config = { root: process.cwd(), port: 7777, author: '@AI' };
@@ -653,7 +653,7 @@ async function main() {
   }
   const stopTelemetry = await startTelemetry();
   if (stopTelemetry) {
-    console.log(`html-revisor: telemetry on, to ${process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://localhost:4318'}`);
+    console.log(`html-revisor: telemetry on, to ${process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://localhost:4318'}${sendsText() ? ', with page text' : ''}`);
     for (const signal of ['SIGINT', 'SIGTERM']) {
       process.once(signal, () => stopTelemetry().finally(() => process.exit(0)));
     }

@@ -4,12 +4,20 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
-# Telemetry settings come from this repo's .be, when there is one and with-be is on PATH. An
-# endpoint already in the environment wins. with-be reads the .be of the repo it stands in, so
-# stand here for that, then go back: the arguments may be relative to where you ran this.
-if [ -z "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ] && (cd "$here" && with-be true) >/dev/null 2>&1; then
-  from="$PWD"
-  cd "$here"
-  exec with-be bash -c 'cd "$1" && shift && exec node "$@"' run "$from" "$here/server.mjs" "$@"
+# Settings, telemetry above all, come from a .be file of export lines, if there is one: at this
+# repo's root, or at the plugin's when this is the copy inside iterate-on-docs. A worktree has
+# none of its own, so it reads the main checkout's. An installed plugin is no git repo.
+root="$here"
+if [ -d "$here/../.claude-plugin" ]; then root="$(dirname "$here")"; fi
+be="$root/.be"
+if [ ! -f "$be" ] && [ -f "$root/.git" ]; then
+  be="$(dirname "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)")/.be"
+fi
+
+# Telemetry set up in full in the environment wins. OTEL_* alone doesn't count: it may be left
+# from another project. What .be prints goes to stderr, for agents read this stdout.
+if [ -f "$be" ] && { [ -z "${HRV_TELEMETRY:-}" ] || [ -z "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ]; }; then
+  # shellcheck disable=SC1090
+  source "$be" >&2
 fi
 exec node "$here/server.mjs" "$@"

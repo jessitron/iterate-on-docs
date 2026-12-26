@@ -228,8 +228,12 @@ test('a save that carries a Revert says so; the saves around it say not', () =>
     await until(() => tab.hint() === 'saved');
     const saves = await markdownSaves(tab, 3);
     assert.deepEqual(saves.map((span) => span.attributes['hrv.reverted']), [false, true, false]);
-    assert.equal(saves[1].attributes['hrv.markdown.before'], 'First paragraph, edited', 'what Revert threw away');
-    assert.equal(saves[1].attributes['hrv.markdown.after'], 'First paragraph', 'the committed scope');
+    assert.equal(saves[1].text['hrv.markdown.before'], 'First paragraph, edited', 'what Revert threw away');
+    assert.equal(saves[1].text['hrv.markdown.after'], 'First paragraph', 'the committed scope');
+    for (const { attributes, text } of await tab.spans()) {
+      assert.ok(!/First|paragraph/.test(JSON.stringify(attributes)), 'the page\'s words are in text, not in attributes');
+      for (const name in text) assert.equal(attributes[`${name}.length`], text[name].length);
+    }
     tab.close();
   }, { telemetry: true }));
 

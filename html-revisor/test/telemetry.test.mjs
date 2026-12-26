@@ -250,6 +250,24 @@ test('with HRV_TELEMETRY, spans the browser posts join the trace of the PUT they
   }));
 
 // Done, as client.js sends it: the browser's done span is the POST's traceparent.
+for (const [value, sent] of [[undefined, false], ['0', false], ['1', true]]) {
+  test(`with HRV_TELEMETRY_TEXT ${value ?? 'unset'}, the page's text ${sent ? 'goes' : 'does not go'}, and its length does`, () =>
+    withCollector(async (collector) => {
+      const env = cleanEnv({ HRV_TELEMETRY: '1', OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint, ...(value && { HRV_TELEMETRY_TEXT: value }) });
+      await withServer(env, async ({ base }) => {
+        const now = Date.now();
+        const span = { name: 'save markdown', traceId: traceId(), spanId: 'a'.repeat(16), start: now, end: now + 5,
+          attributes: { 'hrv.markdown.after.length': 12 }, text: { 'hrv.markdown.after': 'secret words' } };
+        const posted = await fetch(base + '.hrv/spans', { method: 'POST', body: JSON.stringify([span]) });
+        assert.equal(posted.status, 204);
+      });
+      const save = collector.spans().find((s) => s.name === 'save markdown');
+      assert.equal(save.attributes['hrv.markdown.after.length'], 12);
+      assert.equal(save.attributes['hrv.markdown.after'], sent ? 'secret words' : undefined);
+      assert.equal(JSON.stringify(collector.bodies).includes('secret words'), sent, 'nowhere in what was sent');
+    }));
+}
+
 test('with HRV_TELEMETRY, Done nests under the browser done span and says whether it announced', () =>
   withCollector(async (collector) => {
     const env = cleanEnv({ HRV_TELEMETRY: '1', OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint });

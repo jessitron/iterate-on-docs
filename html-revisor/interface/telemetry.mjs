@@ -6,6 +6,9 @@
 // (Claude Code reads them for its own telemetry). Once it's on, the standard variables say
 // where spans go and what they carry: OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS,
 // OTEL_SERVICE_NAME, OTEL_RESOURCE_ATTRIBUTES.
+//
+// The page's text stays here unless HRV_TELEMETRY_TEXT=1. The browser posts it apart from a
+// span's attributes, and recordBrowserSpans drops it. The server's own spans hold none.
 import crypto from 'node:crypto';
 import { trace, context, propagation, SpanKind, SpanStatusCode } from '../vendor/opentelemetry-api.mjs';
 
@@ -49,10 +52,15 @@ export function requestSpan(req, res, fn) {
   });
 }
 
+// Whether spans carry the page's text. Only 1 turns it on, so 0 and false mean what they say.
+export const sendsText = (env = process.env) => env.HRV_TELEMETRY_TEXT === '1';
+let withText = false;
+
 // Load the SDK and register it, when env says to. Returns a function that sends the spans
 // still waiting and stops, or null when telemetry is off.
 export async function startTelemetry(env = process.env) {
   if (!env.HRV_TELEMETRY) return null;
+  withText = sendsText(env);
   const sdk = await import('../vendor/opentelemetry-sdk.mjs');
   // The exporter drops a failed batch without a word; say so on stderr, so a bad key shows.
   const exporter = new sdk.OTLPTraceExporter();
@@ -92,10 +100,10 @@ function plain(attributes) {
 }
 
 // Spans the browser recorded, as plain objects: {name, traceId, spanId, parentSpanId?, start,
-// end (epoch milliseconds), kind?: 'client', error?, attributes, events?: [{name, time,
-// attributes}]}. Each becomes an OTel span with
-// the browser's IDs and times, so it joins the trace the PUT's traceparent continues. Returns how
-// many it kept. With telemetry off, the spans are no-ops.
+// end (epoch milliseconds), kind?: 'client', error?, attributes, text?, events?: [{name, time,
+// attributes}]}. Each becomes an OTel span with the browser's IDs and times, so it joins the trace
+// the PUT's traceparent continues. text holds attributes made of the page's words, or yours, kept
+// only when sendsText says so. Returns how many it kept. With telemetry off, the spans are no-ops.
 export function recordBrowserSpans(list) {
   if (!Array.isArray(list)) return 0;
   let kept = 0;
@@ -106,7 +114,7 @@ export function recordBrowserSpans(list) {
     const parent = s.parentSpanId
       ? trace.setSpanContext(context.active(), { traceId: s.traceId, spanId: s.parentSpanId, traceFlags: 1, isRemote: true })
       : context.active();
-    const attributes = { 'hrv.side': 'browser', ...plain(s.attributes) };
+    const attributes = { 'hrv.side': 'browser', ...plain(s.attributes), ...(withText ? plain(s.text) : {}) };
     const kind = s.kind === 'client' ? SpanKind.CLIENT : SpanKind.INTERNAL;
     forced = { traceId: s.traceId, spanId: s.spanId };
     let span;
